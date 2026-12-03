@@ -1,5 +1,7 @@
 # Solar Forecasting for Indian Cities (web app)
 
+Live at https://solar-forecast-738e.onrender.com
+
 A working web app that forecasts hourly solar irradiance (GHI, W/m2) 1 to 48 hours ahead for Delhi, Jaipur, Kolkata, Chennai and Bangalore. A LightGBM model trained on hourly ERA5 data for 2025 is compared with climatology, persistence, smart persistence and numerical weather prediction (ECMWF IFS).
 
 The dashboard has four tabs:
