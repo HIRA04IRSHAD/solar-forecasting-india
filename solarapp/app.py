@@ -54,6 +54,13 @@ def _check(city: str | None, horizon: int | None):
         raise HTTPException(404, f"unknown horizon {horizon}; use one of {M.HORIZONS}")
 
 
+@app.on_event("startup")
+def warm_up():
+    """Load models and predictions once at start, so the first visitor doesn't wait."""
+    predictions()
+    forecaster()
+
+
 # ------------------------------------------------------------------ API
 @app.get("/api/health")
 def health():
