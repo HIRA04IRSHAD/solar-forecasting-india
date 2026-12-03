@@ -14,11 +14,14 @@ import os
 import time
 
 import httpx
+import joblib
 import lightgbm as lgb
+import xgboost as xgb
 import numpy as np
 import pandas as pd
 
 from . import model as M
+from . import zoo as Z
 
 MODEL_DIR = os.path.join(M.RES_DIR, "models")
 OPEN_METEO = "https://api.open-meteo.com/v1/forecast"
@@ -43,13 +46,31 @@ def model_horizon(lead: int) -> int:
 
 class LiveForecaster:
     def __init__(self) -> None:
-        self.boosters = {
-            (h, kind): lgb.Booster(model_file=os.path.join(MODEL_DIR, f"h{h}_{kind}.txt"))
-            for h in M.HORIZONS for kind in ("point", "q10", "q90")
-        }
+        self._models: dict[tuple[str, int], object] = {}
         with open(os.path.join(M.RES_DIR, "climatology.json")) as f:
             self.clim = json.load(f)
+        with open(os.path.join(M.RES_DIR, "meta.json")) as f:
+            self.resid_q = json.load(f)["residual_quantiles"]
         self._cache: dict[str, tuple[float, dict]] = {}
+
+    def model(self, name: str, h: int):
+        """Load a saved model the first time it is needed, then keep it in memory."""
+        key = (name, h)
+        if key not in self._models:
+            path = lambda f: os.path.join(MODEL_DIR, f)
+            if name in ("lightgbm", "q10", "q90"):
+                kind = "point" if name == "lightgbm" else name
+                self._models[key] = lgb.Booster(model_file=path(f"h{h}_{kind}.txt"))
+            elif name == "xgboost":
+                m = xgb.XGBRegressor()
+                m.load_model(path(f"h{h}_xgboost.json"))
+                self._models[key] = m
+            else:
+                self._models[key] = joblib.load(path(f"h{h}_{name}.joblib"))
+        return self._models[key]
+
+    def predict_kc(self, name: str, h: int, X: pd.DataFrame) -> np.ndarray:
+        return np.clip(self.model(name, h).predict(X), 0, 1.5)
 
     # ------------------------------------------------------------ data
     def fetch(self, city: str) -> tuple[dict, dict | None]:
@@ -108,36 +129,54 @@ class LiveForecaster:
         d.loc[d.index > issue, ["ghi", "kc", "cloud", "precip_mm", "temp_c", "dewdep", "rh",
                                 "wind_u", "wind_v", "wind", "pres_hpa"]] = np.nan
 
-        rows = []
+        # one feature row per lead time (1 to 48 h), all made at the issue time
+        frames = []
         for lead in LEADS:
             f = M.make_features(d, lead, require_target=False).loc[[issue]].copy()
             tgt = f["target_time"].iloc[0]
             ist = tgt + pd.Timedelta(hours=5, minutes=30)
             table = self.clim.get(city, {}).get(str(ist.hour))
             f["kc_clim"] = table[tgt.dayofyear - 1] if table else np.nan
-            cs = float(f["cs_tgt"].iloc[0])
-            hm = model_horizon(lead)
-            if cs >= M.CS_MIN:
-                kc = {k: float(np.clip(self.boosters[(hm, k)].predict(f[FEATS])[0], 0, 1.5))
-                      for k in ("point", "q10", "q90")}
-            else:  # night and twilight: model is not trained here, use climatology
-                v = float(f["kc_clim"].iloc[0]) if table else 0.7
-                kc = dict(point=v, q10=v, q90=v)
-            kc_last = float(f["kc_last"].iloc[0]) if pd.notna(f["kc_last"].iloc[0]) else np.nan
-            clim = f["kc_clim"].iloc[0]
-            pers = f["ghi_same_hour_prev"].iloc[0]
+            f["lead"], f["model_horizon"] = lead, model_horizon(lead)
+            frames.append(f)
+        F = pd.concat(frames).reset_index(drop=True)
+        cs = F["cs_tgt"].values
+        day = cs >= M.CS_MIN
+        night_kc = F["kc_clim"].fillna(0.7).values        # model not trained at night/twilight
+
+        preds = {}
+        for name in Z.SERVABLE:
+            kc = night_kc.copy()
+            lo, hi = night_kc.copy(), night_kc.copy()
+            for hm, idx in F[day].groupby("model_horizon").groups.items():
+                X = F.loc[idx, FEATS]
+                kc[idx] = self.predict_kc(name, hm, X)
+                if name == "lightgbm":
+                    q = np.sort(np.vstack([self.predict_kc("q10", hm, X),
+                                           self.predict_kc("q90", hm, X)]), axis=0)
+                    lo[idx], hi[idx] = q[0], q[1]
+                else:  # band from this model's out-of-sample errors at that horizon
+                    r10, r90 = self.resid_q[name][str(hm)]
+                    lo[idx] = np.clip(kc[idx] + r10, 0, 1.5)
+                    hi[idx] = np.clip(kc[idx] + r90, 0, 1.5)
+            preds[name] = (kc * cs, lo * cs, hi * cs)
+
+        rnd = lambda v: round(float(v), 1) if v is not None and np.isfinite(v) else None
+        rows = []
+        for i, f in F.iterrows():
+            tgt = f["target_time"]
+            ist = tgt + pd.Timedelta(hours=5, minutes=30)
+            ifs_v = ifs.get(tgt, np.nan) if ifs is not None else np.nan
             rows.append(dict(
-                lead=lead, model_horizon=hm,
+                lead=int(f["lead"]), model_horizon=int(f["model_horizon"]),
                 time_utc=tgt.isoformat(), time_ist=ist.strftime("%Y-%m-%d %H:%M"),
-                clear_sky=round(cs, 1),
-                lightgbm=round(kc["point"] * cs, 1),
-                q10=round(min(kc["q10"], kc["q90"]) * cs, 1),
-                q90=round(max(kc["q10"], kc["q90"]) * cs, 1),
-                climatology=round(float(clim) * cs, 1) if pd.notna(clim) else None,
-                persistence=round(float(pers), 1) if pd.notna(pers) else None,
-                smart_persistence=round(kc_last * cs, 1) if np.isfinite(kc_last) else None,
-                ifs=round(float(ifs.get(tgt, np.nan)), 1)
-                if ifs is not None and pd.notna(ifs.get(tgt, np.nan)) else None,
+                clear_sky=rnd(cs[i]),
+                models={n: dict(pred=rnd(p[0][i]), q10=rnd(p[1][i]), q90=rnd(p[2][i]))
+                        for n, p in preds.items()},
+                climatology=rnd(f["kc_clim"] * cs[i]) if pd.notna(f["kc_clim"]) else None,
+                persistence=rnd(f["ghi_same_hour_prev"]),
+                smart_persistence=rnd(f["kc_last"] * cs[i]) if pd.notna(f["kc_last"]) else None,
+                ifs=rnd(ifs_v),
             ))
         past = d.loc[(d.index > issue - pd.Timedelta(hours=48)) & (d.index <= issue)]
         obs = [dict(time_utc=t.isoformat(),
@@ -152,7 +191,7 @@ class LiveForecaster:
                      temp_c=round(float(last["temp_c"]), 1), rh=round(float(last["rh"]), 0),
                      wind=round(float(last["wind"]), 1), ghi=round(float(last["ghi"]), 1)),
             forecast=rows, observed=obs,
-            next24_kwh=round(sum(r["lightgbm"] for r in rows[:24]) / 1000, 2),
+            next24_kwh={n: round(float(p[0][:24].sum()) / 1000, 2) for n, p in preds.items()},
             source="Open-Meteo (inputs) and ECMWF IFS 0.25 via Open-Meteo (NWP comparison)",
         )
         self._cache[city] = (time.time(), result)

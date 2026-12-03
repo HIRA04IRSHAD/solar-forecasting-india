@@ -1,23 +1,28 @@
 // Solar forecasting dashboard. Plain JS + Chart.js, talks to the FastAPI backend.
+const MODEL_COLORS = {
+  lightgbm: "#257de0", xgboost: "#f47230", hist_gb: "#00b894", random_forest: "#f2a600",
+  ridge: "#ee7fac", mlp: "#008a17", lstm: "#6a4ce2",
+};
 const COLORS = {
   actual: "#191919",
-  lightgbm: "#257de0",
+  selected: "#257de0",
   climatology: "#f47230",
   smart_persistence: "#00b894",
   persistence: "#f2a600",
   oracle_weather: "#6a4ce2",
   ifs: "#6a4ce2",
   clear_sky: "#b5b5b5",
+  muted: "#c9c9c9",
   band: "rgba(37,125,224,0.16)",
 };
-const LABELS = {
+const BASE_LABELS = {
   climatology: "Climatology",
   persistence: "Persistence",
   smart_persistence: "Smart persistence",
-  lightgbm: "LightGBM (ours)",
   oracle_weather: "Oracle weather (IFS stand-in)",
 };
-const MODELS = ["climatology", "persistence", "smart_persistence", "lightgbm", "oracle_weather"];
+const BASELINES = ["climatology", "persistence", "smart_persistence"];
+const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 
 Chart.defaults.font.family = 'system-ui, -apple-system, "Segoe UI", sans-serif';
 Chart.defaults.color = "#666666";
@@ -29,11 +34,25 @@ Chart.defaults.elements.point.radius = 0;
 Chart.defaults.elements.point.hoverRadius = 4;
 Chart.defaults.elements.line.borderWidth = 2;
 Chart.defaults.maintainAspectRatio = false;
+// White background so charts exported into the report are readable.
+Chart.register({
+  id: "whiteBg",
+  beforeDraw(chart) {
+    const { ctx, width, height } = chart;
+    ctx.save(); ctx.globalCompositeOperation = "destination-over";
+    ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, width, height); ctx.restore();
+  },
+});
 
 const $ = (id) => document.getElementById(id);
-const state = { tab: "live", city: "Delhi", horizon: 24, start: "2025-06-01" };
+const state = { tab: "live", model: "lightgbm", city: "Delhi", horizon: 24, start: "2025-06-01" };
 const charts = {};
 let meta = null;
+
+const label = (m) => (meta.models[m] ? meta.models[m].label : BASE_LABELS[m] || m);
+const liveModel = () => (meta.models[state.model].live ? state.model : "lightgbm");
+const scopeCity = () => (state.city === "all" ? null : state.city);
+const qs = (o) => Object.entries(o).filter(([, v]) => v != null && v !== "").map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
 
 async function api(path) {
   const r = await fetch(path);
@@ -47,12 +66,11 @@ function draw(id, config) {
   return charts[id];
 }
 
-const line = (label, data, color, extra = {}) =>
-  ({ label, data, borderColor: color, backgroundColor: color, tension: 0.25, spanGaps: false, ...extra });
-
+const line = (lbl, data, color, extra = {}) =>
+  ({ label: lbl, data, borderColor: color, backgroundColor: color, tension: 0.25, spanGaps: false, ...extra });
 const hoverOpts = { mode: "index", intersect: false };
+const wm2 = (c) => `${c.dataset.label}: ${c.raw == null ? "n/a" : Math.round(c.raw)} W/m2`;
 
-// Vertical marker at a category index (the "now" line on the live chart).
 const nowLine = {
   id: "nowLine",
   afterDatasetsDraw(chart, _a, opts) {
@@ -69,24 +87,37 @@ const nowLine = {
   },
 };
 
-// Format an IST timestamp "YYYY-MM-DD HH:MM" as "03 Dec 14:00".
-const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 function shortTime(s) {
   const [d, t] = s.split(/[ T]/);
   const [, m, day] = d.split("-");
   return `${day} ${MONTHS[+m - 1]} ${t.slice(0, 5)}`;
 }
 
+function fillNames() {
+  document.querySelectorAll(".model-name").forEach((e) => (e.textContent = label(state.tab === "live" ? liveModel() : state.model)));
+  document.querySelectorAll(".h-name").forEach((e) => (e.textContent = `${state.horizon} h ahead`));
+  document.querySelectorAll(".scope").forEach((e) => (e.textContent = `(${state.city === "all" ? "all 5 cities" : state.city})`));
+  const note = $("model-note");
+  if (state.tab === "live" && !meta.models[state.model].live) {
+    note.hidden = false;
+    note.textContent = "The LSTM needs PyTorch, which is too large for the free server, so it is evaluated offline only. Live forecasts below use LightGBM. See the LSTM's scores in Model evaluation.";
+  } else note.hidden = true;
+}
+
 // ------------------------------------------------------------- live tab
 // The browser fetches live weather from Open-Meteo itself (free, no key) and sends it to
-// the API, which runs the model. Shared cloud servers get rate-limited by Open-Meteo, so
+// the API, which runs the models. Shared cloud servers get rate-limited by Open-Meteo, so
 // the server only fetches on its own as a fallback.
 const OM = "https://api.open-meteo.com/v1/forecast";
 const OM_VARS = "shortwave_radiation,cloud_cover,precipitation,temperature_2m,dew_point_2m," +
                 "wind_speed_10m,wind_direction_10m,surface_pressure";
+const liveCache = {};
 async function liveForecast(city) {
+  const hit = liveCache[city];
+  if (hit && Date.now() - hit.t < 10 * 60e3) return hit.d;
   const [lat, lon] = meta.cities[city];
   const base = `${OM}?latitude=${lat}&longitude=${lon}&timezone=GMT&wind_speed_unit=ms`;
+  let d;
   try {
     const [w, ifs] = await Promise.all([
       fetch(`${base}&hourly=${OM_VARS}&past_days=4&forecast_days=3`).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); }),
@@ -97,15 +128,17 @@ async function liveForecast(city) {
       body: JSON.stringify({ city, hourly: w.hourly, ifs_hourly: ifs ? ifs.hourly : null }),
     });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
-    return r.json();
+    d = await r.json();
   } catch (e) {
     console.warn("browser weather fetch failed, asking the server instead", e);
-    return api(`/api/live?city=${city}`);
+    d = await api(`/api/live?city=${city}`);
   }
+  liveCache[city] = { t: Date.now(), d };
+  return d;
 }
 
 async function loadLive() {
-  $("live-status").textContent = "Fetching live weather and running the model...";
+  $("live-status").textContent = "Fetching live weather and running the models...";
   let d;
   try {
     d = await liveForecast(state.city);
@@ -113,17 +146,22 @@ async function loadLive() {
     $("live-status").textContent = `Live forecast unavailable: ${e.message}`;
     return;
   }
+  const mk = liveModel();
   $("t-issue").textContent = shortTime(d.issue_time_ist);
-  $("t-energy").textContent = d.next24_kwh.toFixed(2);
+  $("t-energy").textContent = d.next24_kwh[mk].toFixed(2);
   $("t-cloud").textContent = Math.round(d.now.cloud_pct);
   $("t-temp").textContent = `${d.now.temp_c} C / ${d.now.rh}%`;
 
   const obs = d.observed, fc = d.forecast;
   const labels = [...obs.map((o) => o.time_ist), ...fc.map((f) => f.time_ist)].map(shortTime);
   const pad = (arr) => [...obs.map(() => null), ...arr];
-  // connect the observed line to the first forecast point
   const lastObs = obs.length ? obs[obs.length - 1].ghi : null;
   const joinPad = (arr) => [...obs.map((_, i) => (i === obs.length - 1 ? lastObs : null)), ...arr];
+  const sel = (f) => f.models[mk];
+  const timeScales = {
+    x: { ticks: { maxTicksLimit: 12, maxRotation: 0 }, grid: { display: false } },
+    y: { beginAtZero: true, title: { display: true, text: "GHI (W/m2)" } },
+  };
   draw("c-live", {
     type: "line",
     data: {
@@ -131,9 +169,9 @@ async function loadLive() {
       datasets: [
         line("Observed", [...obs.map((o) => o.ghi), ...fc.map(() => null)], COLORS.actual),
         line("Clear sky", [...obs.map((o) => o.clear_sky), ...fc.map((f) => f.clear_sky)], COLORS.clear_sky, { borderDash: [5, 4], borderWidth: 1.5 }),
-        line("10%", pad(fc.map((f) => f.q10)), "transparent", { pointHoverRadius: 0 }),
-        line("10 to 90% band", pad(fc.map((f) => f.q90)), "transparent", { fill: "-1", backgroundColor: COLORS.band, pointHoverRadius: 0 }),
-        line("LightGBM (ours)", joinPad(fc.map((f) => f.lightgbm)), COLORS.lightgbm, { borderWidth: 2.5 }),
+        line("10%", pad(fc.map((f) => sel(f).q10)), "transparent", { pointHoverRadius: 0 }),
+        line("10 to 90% band", pad(fc.map((f) => sel(f).q90)), "transparent", { fill: "-1", backgroundColor: COLORS.band, pointHoverRadius: 0 }),
+        line(label(mk), joinPad(fc.map((f) => sel(f).pred)), COLORS.selected, { borderWidth: 2.5 }),
         line("ECMWF IFS", pad(fc.map((f) => f.ifs)), COLORS.ifs),
         line("Climatology", pad(fc.map((f) => f.climatology)), COLORS.climatology, { borderWidth: 1.5 }),
         line("Smart persistence", pad(fc.map((f) => f.smart_persistence)), COLORS.smart_persistence, { borderWidth: 1.5, hidden: true }),
@@ -144,45 +182,102 @@ async function loadLive() {
       plugins: {
         nowLine: { index: obs.length - 1 },
         legend: { labels: { filter: (i) => i.text !== "10%" } },
-        tooltip: { filter: (i) => i.dataset.label !== "10%" && i.raw != null,
-                   callbacks: { label: (c) => `${c.dataset.label}: ${Math.round(c.raw)} W/m2` } },
+        tooltip: { filter: (i) => i.dataset.label !== "10%" && i.raw != null, callbacks: { label: wm2 } },
       },
-      scales: {
-        x: { ticks: { maxTicksLimit: 12, maxRotation: 0 }, grid: { display: false } },
-        y: { beginAtZero: true, title: { display: true, text: "GHI (W/m2)" } },
-      },
+      scales: timeScales,
     },
     plugins: [nowLine],
   });
+
+  const live = Object.keys(meta.models).filter((m) => meta.models[m].live);
+  draw("c-live-all", {
+    type: "line",
+    data: {
+      labels: fc.map((f) => shortTime(f.time_ist)),
+      datasets: live.map((m) => line(label(m), fc.map((f) => f.models[m].pred), MODEL_COLORS[m],
+        { borderWidth: m === mk ? 3 : 1.5 })),
+    },
+    options: {
+      interaction: hoverOpts,
+      plugins: { tooltip: { callbacks: { label: wm2 } } },
+      scales: timeScales,
+    },
+  });
+
   $("live-status").textContent =
-    `Inputs: ${d.source}. Lead times 2 to 48 h use the model trained for the next horizon up (1, 6, 12, 24, 48 h). Refreshed every 15 minutes.`;
+    `Inputs: ${d.source}. Lead times 2 to 48 h use the model trained for the next horizon up (1, 6, 12, 24, 48 h).`;
 
   const rows = fc.filter((f) => f.clear_sky >= 50);
+  const n = (v) => (v == null ? "n/a" : Math.round(v));
+  const others = live.filter((m) => m !== mk);
   $("tbl-live").innerHTML =
-    "<thead><tr><th>Time (IST)</th><th>Lead (h)</th><th>LightGBM</th><th>10 to 90%</th><th>ECMWF IFS</th><th>Climatology</th><th>Clear sky</th></tr></thead><tbody>" +
-    rows.map((f) => `<tr><td>${shortTime(f.time_ist)}</td><td>${f.lead}</td><td>${Math.round(f.lightgbm)}</td>` +
-      `<td>${Math.round(f.q10)} to ${Math.round(f.q90)}</td><td>${f.ifs == null ? "n/a" : Math.round(f.ifs)}</td>` +
-      `<td>${f.climatology == null ? "n/a" : Math.round(f.climatology)}</td><td>${Math.round(f.clear_sky)}</td></tr>`).join("") +
+    `<thead><tr><th>Time (IST)</th><th>Lead (h)</th><th>${label(mk)}</th><th>10 to 90%</th>` +
+    others.map((m) => `<th>${label(m)}</th>`).join("") +
+    "<th>ECMWF IFS</th><th>Climatology</th><th>Clear sky</th></tr></thead><tbody>" +
+    rows.map((f) => `<tr><td>${shortTime(f.time_ist)}</td><td>${f.lead}</td><td><b>${n(sel(f).pred)}</b></td>` +
+      `<td>${n(sel(f).q10)} to ${n(sel(f).q90)}</td>` +
+      others.map((m) => `<td>${n(f.models[m].pred)}</td>`).join("") +
+      `<td>${n(f.ifs)}</td><td>${n(f.climatology)}</td><td>${n(f.clear_sky)}</td></tr>`).join("") +
     "</tbody>";
 }
 
 // ------------------------------------------------------------- evaluation tab
 async function loadEval() {
-  const [m, imp] = await Promise.all([
-    api(`/api/metrics?city=${state.city}`),
-    api(`/api/importance?horizon=${state.horizon}&top=12`),
+  const city = scopeCity();
+  const cities = Object.keys(meta.cities);
+  const [m, imp, byCity, byMonth, byHour, sc] = await Promise.all([
+    api(`/api/metrics?${qs({ city })}`),
+    api(`/api/importance?${qs({ horizon: state.horizon, model: state.model, top: 12 })}`),
+    Promise.all(cities.map((c) => api(`/api/metrics?${qs({ city: c })}`))),
+    api(`/api/error_breakdown?${qs({ model: state.model, horizon: state.horizon, city, by: "month" })}`),
+    api(`/api/error_breakdown?${qs({ model: state.model, horizon: state.horizon, city, by: "hour" })}`),
+    api(`/api/scatter?${qs({ model: state.model, horizon: state.horizon, city })}`),
   ]);
-  $("eval-scope").textContent = `(${state.city})`;
   const H = meta.horizons;
-  const by = (rows, model, key) => H.map((h) => rows.find((r) => r.model === model && r.horizon === h)?.[key]);
+  const ML = Object.keys(meta.models);
+  const get = (rows, model, h, key) => rows.find((r) => r.model === model && r.horizon === h)?.[key];
+  const by = (rows, model, key) => H.map((h) => get(rows, model, h, key));
+  const mk = state.model, hz = state.horizon;
+
+  // headline tiles
+  const rm = get(m, mk, hz, "RMSE");
+  const bestBase = BASELINES.reduce((a, b) => (get(m, b, hz, "RMSE") < get(m, a, hz, "RMSE") ? b : a));
+  const skillBest = 1 - rm / get(m, bestBase, hz, "RMSE");
+  const ranked = ML.slice().sort((a, b) => get(m, a, hz, "RMSE") - get(m, b, hz, "RMSE"));
+  $("eval-tiles").innerHTML = [
+    ["RMSE", `${rm.toFixed(1)} <small>W/m2</small>`],
+    ["Skill vs best baseline", `${skillBest.toFixed(2)} <small>vs ${BASE_LABELS[bestBase].toLowerCase()}</small>`],
+    ["R2", get(m, mk, hz, "R2").toFixed(3)],
+    ["Rank among the models", `${ranked.indexOf(mk) + 1} <small>of ${ML.length}</small>`],
+  ].map(([k, v]) => `<div class="tile"><div class="tile-label">${k}, ${hz} h</div><div class="tile-value">${v}</div></div>`).join("");
+
+  // all models compared at the chosen horizon
+  const cmp = [...ML, ...BASELINES].map((x) => ({ x, v: get(m, x, hz, "RMSE") })).sort((a, b) => a.v - b.v);
+  draw("c-compare", {
+    type: "bar",
+    data: {
+      labels: cmp.map((c) => label(c.x)),
+      datasets: [{
+        label: "RMSE", data: cmp.map((c) => c.v), borderRadius: 4, borderSkipped: "start",
+        backgroundColor: cmp.map((c) => (c.x === mk ? COLORS.selected : BASELINES.includes(c.x) ? "#9c9c9c" : COLORS.muted)),
+      }],
+    },
+    options: {
+      indexAxis: "y",
+      plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => `RMSE ${c.raw.toFixed(1)} W/m2` } } },
+      scales: { x: { beginAtZero: true, title: { display: true, text: "RMSE (W/m2). Blue = selected model, dark grey = baselines" } }, y: { grid: { display: false } } },
+    },
+  });
 
   draw("c-rmse", {
     type: "line",
     data: {
       labels: H.map((h) => `${h} h`),
-      datasets: MODELS.map((mo) => line(LABELS[mo], by(m, mo, "RMSE"), COLORS[mo], {
-        pointRadius: 4, borderWidth: mo === "lightgbm" ? 3 : 2,
-        borderDash: mo === "oracle_weather" ? [6, 4] : [], tension: 0 })),
+      datasets: [
+        line(label(mk), by(m, mk, "RMSE"), COLORS.selected, { pointRadius: 4, borderWidth: 3, tension: 0 }),
+        ...BASELINES.map((b) => line(BASE_LABELS[b], by(m, b, "RMSE"), COLORS[b], { pointRadius: 4, tension: 0 })),
+        line(BASE_LABELS.oracle_weather, by(m, "oracle_weather", "RMSE"), COLORS.oracle_weather, { pointRadius: 4, borderDash: [6, 4], tension: 0 }),
+      ],
     },
     options: {
       interaction: hoverOpts,
@@ -191,14 +286,13 @@ async function loadEval() {
     },
   });
 
-  const base = ["climatology", "persistence", "smart_persistence"];
-  draw("c-skill", {
+  const skillBars = (labels, getter) => ({
     type: "bar",
     data: {
-      labels: H.map((h) => `${h} h`),
-      datasets: base.map((b) => ({
-        label: `vs ${LABELS[b]}`, data: by(m, "lightgbm", `skill_vs_${b}`),
-        backgroundColor: COLORS[b], borderRadius: 4, borderSkipped: "start", categoryPercentage: 0.75, barPercentage: 0.9,
+      labels,
+      datasets: BASELINES.map((b) => ({
+        label: `vs ${BASE_LABELS[b]}`, data: getter(b), backgroundColor: COLORS[b],
+        borderRadius: 4, borderSkipped: "start", categoryPercentage: 0.75, barPercentage: 0.9,
       })),
     },
     options: {
@@ -207,38 +301,155 @@ async function loadEval() {
       scales: { y: { title: { display: true, text: "Skill score" } }, x: { grid: { display: false } } },
     },
   });
+  draw("c-skill", skillBars(H.map((h) => `${h} h`), (b) => by(m, mk, `skill_vs_${b}`)));
+  draw("c-city", skillBars(cities, (b) => byCity.map((rows) => get(rows, mk, hz, `skill_vs_${b}`))));
 
-  draw("c-imp", {
-    type: "bar",
+  const breakdown = (id, rows, key, fmt, axis) => draw(id, {
+    type: "line",
     data: {
-      labels: imp.map((i) => i.feature),
-      datasets: [{ label: "Share of gain", data: imp.map((i) => i.importance * 100),
-                   backgroundColor: COLORS.lightgbm, borderRadius: 4, borderSkipped: "start" }],
+      labels: rows.map((r) => fmt(r[key])),
+      datasets: [
+        line(label(mk), rows.map((r) => r[mk]), COLORS.selected, { pointRadius: 3, borderWidth: 2.5, tension: 0.2 }),
+        ...BASELINES.map((b) => line(BASE_LABELS[b], rows.map((r) => r[b]), COLORS[b], { pointRadius: 3, borderWidth: 1.5, tension: 0.2 })),
+      ],
     },
     options: {
-      indexAxis: "y",
-      plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => `${c.raw.toFixed(1)}% of gain` } } },
-      scales: { x: { title: { display: true, text: `% of gain, ${state.horizon} h horizon` } }, y: { grid: { display: false } } },
+      interaction: hoverOpts,
+      plugins: { tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${c.raw.toFixed(1)} W/m2` } } },
+      scales: { y: { beginAtZero: true, title: { display: true, text: "RMSE (W/m2)" } }, x: { grid: { display: false }, title: { display: !!axis, text: axis } } },
+    },
+  });
+  breakdown("c-month", byMonth, "month", (v) => MONTHS[v - 1]);
+  breakdown("c-hour", byHour, "hour", (v) => `${String(v).padStart(2, "0")}:30`, "Hour ending (IST)");
+
+  $("imp-note").hidden = imp.length > 0;
+  $("c-imp").parentElement.hidden = imp.length === 0;
+  if (imp.length) {
+    draw("c-imp", {
+      type: "bar",
+      data: {
+        labels: imp.map((i) => i.feature),
+        datasets: [{ label: "Share", data: imp.map((i) => i.importance * 100), backgroundColor: COLORS.selected, borderRadius: 4, borderSkipped: "start" }],
+      },
+      options: {
+        indexAxis: "y",
+        plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => `${c.raw.toFixed(1)}% of the importance` } } },
+        scales: { x: { title: { display: true, text: "% of total permutation importance" } }, y: { grid: { display: false } } },
+      },
+    });
+  } else if (charts["c-imp"]) { charts["c-imp"].destroy(); delete charts["c-imp"]; }
+
+  const top = Math.ceil(Math.max(...sc.map((p) => Math.max(p.x, p.y)), 100) / 100) * 100;
+  draw("c-scatter", {
+    type: "scatter",
+    data: {
+      datasets: [
+        { label: label(mk), data: sc, backgroundColor: "rgba(37,125,224,0.35)", borderColor: "rgba(37,125,224,0.35)", pointRadius: 2.5, pointHoverRadius: 5 },
+        { label: "Perfect forecast", type: "line", data: [{ x: 0, y: 0 }, { x: top, y: top }], borderColor: "#474747", backgroundColor: "#474747", borderWidth: 1, borderDash: [4, 4], pointRadius: 0 },
+      ],
+    },
+    options: {
+      plugins: { tooltip: { callbacks: { label: (c) => `actual ${Math.round(c.raw.x)}, forecast ${Math.round(c.raw.y)} W/m2` } } },
+      scales: {
+        x: { type: "linear", min: 0, max: top, title: { display: true, text: "Actual GHI (W/m2)" } },
+        y: { min: 0, max: top, title: { display: true, text: "Forecast GHI (W/m2)" } },
+      },
     },
   });
 
   const fmt = (v, d = 1) => (v == null ? "" : v.toFixed(d));
   const sk = (v) => `<td class="${v >= 0 ? "pos" : "neg"}">${fmt(v, 2)}</td>`;
+  const order = [mk, ...BASELINES, "oracle_weather"];
   $("tbl-metrics").innerHTML =
-    `<thead><tr><th>Model (${state.city})</th><th>Horizon</th><th>RMSE</th><th>MAE</th><th>nRMSE %</th><th>R2</th>` +
+    `<thead><tr><th>Model</th><th>Horizon</th><th>RMSE</th><th>MAE</th><th>nRMSE %</th><th>R2</th>` +
     "<th>Skill vs clim.</th><th>Skill vs pers.</th><th>Skill vs smart pers.</th></tr></thead><tbody>" +
-    m.sort((a, b) => a.horizon - b.horizon || MODELS.indexOf(a.model) - MODELS.indexOf(b.model))
-      .map((r) => `<tr class="${r.model === "lightgbm" ? "ours" : ""}"><td>${LABELS[r.model]}</td><td>${r.horizon} h</td>` +
+    m.filter((r) => order.includes(r.model))
+      .sort((a, b) => a.horizon - b.horizon || order.indexOf(a.model) - order.indexOf(b.model))
+      .map((r) => `<tr class="${r.model === mk ? "sel" : ""}"><td>${label(r.model)}</td><td>${r.horizon} h</td>` +
         `<td>${fmt(r.RMSE)}</td><td>${fmt(r.MAE)}</td><td>${fmt(r.nRMSE_pct)}</td><td>${fmt(r.R2, 3)}</td>` +
         `${sk(r.skill_vs_climatology)}${sk(r.skill_vs_persistence)}${sk(r.skill_vs_smart_persistence)}</tr>`).join("") +
     "</tbody>";
+
+  const all = [...ML, ...BASELINES, "oracle_weather"];
+  $("tbl-compare").innerHTML =
+    `<thead><tr><th>Model</th>${H.map((h) => `<th>${h} h</th>`).join("")}</tr></thead><tbody>` +
+    all.map((x) => `<tr class="${x === mk ? "sel" : ""}"><td>${label(x)}</td>` +
+      H.map((h) => {
+        const v = get(m, x, h, "RMSE");
+        const best = Math.min(...ML.map((y) => get(m, y, h, "RMSE")));
+        return `<td>${v === best ? `<b>${fmt(v)}</b>` : fmt(v)}</td>`;
+      }).join("") + "</tr>").join("") + "</tbody>";
+
+  $("dl-metrics").href = `/api/download/metrics.csv?${qs({ model: mk, city })}`;
+  $("dl-comparison").href = `/api/download/comparison.csv?${qs({ city })}`;
+  $("dl-preds").href = `/api/download/predictions.csv?${qs({ model: mk, city: city || "Delhi", horizon: hz })}`;
+  $("dl-preds").title = city ? "" : "In the all-cities view this file is for Delhi. Pick a city for another.";
+}
+
+// ------------------------------------------------------------- report download
+const REPORT_CHARTS = [
+  ["c-compare", "All models compared"], ["c-rmse", "Selected model vs baselines, by horizon"],
+  ["c-skill", "Skill score by horizon"], ["c-city", "Skill score by city"],
+  ["c-month", "Error by month"], ["c-hour", "Error by hour of day"],
+  ["c-imp", "Permutation importance"], ["c-scatter", "Predicted vs actual"],
+];
+
+function reportHtml() {
+  const scope = state.city === "all" ? "all 5 cities" : state.city;
+  const when = new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" });
+  const imgs = REPORT_CHARTS.filter(([id]) => charts[id])
+    .map(([id, t]) => `<figure><figcaption>${t}</figcaption><img src="${charts[id].toBase64Image("image/png", 1)}"></figure>`).join("");
+  const tiles = [...$("eval-tiles").querySelectorAll(".tile")]
+    .map((t) => `<div class="tile"><div class="k">${t.children[0].textContent}</div><div class="v">${t.children[1].innerHTML}</div></div>`).join("");
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<title>Solar forecast analysis: ${label(state.model)}, ${scope}</title>
+<style>
+body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:#191919;max-width:960px;margin:24px auto;padding:0 20px;line-height:1.5}
+h1{font-size:22px;margin:0 0 4px} h2{font-size:16px;margin:28px 0 8px} .sub{color:#666;margin:0 0 16px}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.tile{border:1px solid #ddd;border-radius:8px;padding:10px}
+.k{font-size:12px;color:#666}.v{font-size:20px;font-weight:600}.v small{font-size:12px;color:#666;font-weight:400}
+figure{margin:18px 0;page-break-inside:avoid}figcaption{font-weight:600;font-size:14px;margin-bottom:6px}img{width:100%;border:1px solid #eee;border-radius:6px}
+table{border-collapse:collapse;width:100%;font-size:12px;font-variant-numeric:tabular-nums}
+th,td{text-align:right;padding:4px 8px;border-bottom:1px solid #e7e7e7}th:first-child,td:first-child{text-align:left}
+tr.sel td{font-weight:600;background:#eef5fd}.pos{color:#006c10}.neg{color:#c0392b}.note{color:#666;font-size:13px}
+</style></head><body>
+<h1>Solar irradiance forecast analysis</h1>
+<p class="sub">Model: <b>${label(state.model)}</b> &middot; Scope: ${scope} &middot; Headline horizon: ${state.horizon} h &middot; Generated ${when} IST</p>
+<div class="tiles">${tiles}</div>
+<h2>Method</h2>
+<p class="note">Hourly global horizontal irradiance (GHI) for Delhi, Jaipur, Kolkata, Chennai and Bangalore from ERA5 reanalysis, 2025. Each model predicts the clear-sky index from information available at the time the forecast is made, one model per horizon (1, 6, 12, 24, 48 h), trained on all cities together. Testing is leave-one-month-out with a 3 day gap, scored on daytime hours (clear-sky GHI at least 50 W/m2). Skill = 1 minus RMSE(model) / RMSE(baseline). The oracle weather model is given the true weather at the target hour and is an upper bound, standing in for a perfect numerical weather forecast such as ECMWF IFS.</p>
+<h2>Charts</h2>${imgs}
+<h2>Metrics: ${label(state.model)} and baselines</h2>${$("tbl-metrics").outerHTML}
+<h2>RMSE of every model (W/m2)</h2>${$("tbl-compare").outerHTML}
+<p class="note">Lowest machine learning RMSE at each horizon in bold.</p>
+</body></html>`;
+}
+
+function downloadReport() {
+  const blob = new Blob([reportHtml()], { type: "text/html" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `solar_forecast_report_${state.model}_${state.city}_${state.horizon}h.html`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+function printReport() {
+  const w = window.open("", "_blank");
+  if (!w) { alert("Allow pop-ups for this site to save the report as PDF, or use Report (HTML)."); return; }
+  w.document.write(reportHtml());
+  w.document.close();
+  let printed = false;
+  const go = () => { if (!printed) { printed = true; w.focus(); w.print(); } };
+  w.onload = go;
+  setTimeout(go, 800);
 }
 
 // ------------------------------------------------------------- explore tab
 async function loadExplore() {
   const [raw, daily] = await Promise.all([
-    api(`/api/history?city=${state.city}&horizon=${state.horizon}&start=${state.start}&days=7`),
-    api(`/api/daily?city=${state.city}&horizon=${state.horizon}`),
+    api(`/api/history?${qs({ city: state.city, horizon: state.horizon, model: state.model, start: state.start, days: 7 })}`),
+    api(`/api/daily?${qs({ city: state.city, horizon: state.horizon, model: state.model })}`),
   ]);
   // Only daytime hours are scored: insert an empty slot at night so lines break between days.
   const h = [];
@@ -247,30 +458,30 @@ async function loadExplore() {
       h.push({ target_time_ist: "", gap: true });
     h.push(r);
   });
+  const col = (k) => h.map((r) => (r.gap ? null : r[k]));
   draw("c-hist", {
     type: "line",
     data: {
       labels: h.map((r) => (r.gap ? "" : shortTime(r.target_time_ist))),
       datasets: [
-        line("Actual (ERA5)", h.map((r) => r.ghi_tgt), COLORS.actual, { borderWidth: 2.5 }),
-        line("10%", h.map((r) => r.q10), "transparent", { pointHoverRadius: 0 }),
-        line("10 to 90% band", h.map((r) => r.q90), "transparent", { fill: "-1", backgroundColor: COLORS.band, pointHoverRadius: 0 }),
-        line("LightGBM (ours)", h.map((r) => r.pred_lightgbm), COLORS.lightgbm),
-        line("Climatology", h.map((r) => r.pred_climatology), COLORS.climatology, { borderWidth: 1.5 }),
-        line("Smart persistence", h.map((r) => r.pred_smart_persistence), COLORS.smart_persistence, { borderWidth: 1.5 }),
-        line("Oracle weather", h.map((r) => r.pred_oracle_weather), COLORS.oracle_weather, { borderWidth: 1.5, borderDash: [5, 4], hidden: true }),
+        line("Actual (ERA5)", col("ghi_tgt"), COLORS.actual, { borderWidth: 2.5 }),
+        line("10%", col("q10"), "transparent", { pointHoverRadius: 0 }),
+        line("10 to 90% band", col("q90"), "transparent", { fill: "-1", backgroundColor: COLORS.band, pointHoverRadius: 0 }),
+        line(label(state.model), col("pred"), COLORS.selected),
+        line("Climatology", col("pred_climatology"), COLORS.climatology, { borderWidth: 1.5 }),
+        line("Smart persistence", col("pred_smart_persistence"), COLORS.smart_persistence, { borderWidth: 1.5 }),
+        line("Oracle weather", col("pred_oracle_weather"), COLORS.oracle_weather, { borderWidth: 1.5, borderDash: [5, 4], hidden: true }),
       ],
     },
     options: {
       interaction: hoverOpts,
       plugins: {
         legend: { labels: { filter: (i) => i.text !== "10%" } },
-        tooltip: { filter: (i) => i.dataset.label !== "10%",
-                   callbacks: { label: (c) => `${c.dataset.label}: ${Math.round(c.raw)} W/m2` } },
+        tooltip: { filter: (i) => i.dataset.label !== "10%" && i.raw != null, callbacks: { label: wm2 } },
       },
       scales: {
         x: { ticks: { autoSkip: false, maxRotation: 0,
-               callback(v) { return h[v].gap && h[v + 1] ? h[v + 1].target_time_ist && shortTime(h[v + 1].target_time_ist).slice(0, 6) : (v === 0 ? shortTime(h[0].target_time_ist).slice(0, 6) : null); } },
+               callback(v) { return h[v].gap && h[v + 1] ? shortTime(h[v + 1].target_time_ist).slice(0, 6) : (v === 0 && h[0] ? shortTime(h[0].target_time_ist).slice(0, 6) : null); } },
              grid: { display: false } },
         y: { beginAtZero: true, title: { display: true, text: `GHI (W/m2), ${state.horizon} h ahead, daytime hours` } },
       },
@@ -283,7 +494,7 @@ async function loadExplore() {
       labels: daily.map((r) => r.date),
       datasets: [
         line("Actual (ERA5)", daily.map((r) => r.ghi_tgt), COLORS.actual, { borderWidth: 1.5 }),
-        line("LightGBM (ours)", daily.map((r) => r.pred_lightgbm), COLORS.lightgbm, { borderWidth: 1.5 }),
+        line(label(state.model), daily.map((r) => r.pred), COLORS.selected, { borderWidth: 1.5 }),
         line("Climatology", daily.map((r) => r.pred_climatology), COLORS.climatology, { borderWidth: 1.5, hidden: true }),
       ],
     },
@@ -292,8 +503,7 @@ async function loadExplore() {
       onClick: (_e, els) => {
         if (!els.length) return;
         const d = daily[els[0].index].date;
-        const max = "2025-12-24";
-        state.start = d > max ? max : d;
+        state.start = d > "2025-12-24" ? "2025-12-24" : d;
         $("start").value = state.start;
         loadExplore();
       },
@@ -308,12 +518,18 @@ async function loadExplore() {
 
 // ------------------------------------------------------------- wiring
 function refresh() {
+  fillNames();
   const run = { live: loadLive, eval: loadEval, explore: loadExplore, about: async () => {} }[state.tab];
   run().catch((e) => console.error(e));
 }
 
 function setTab(tab) {
   state.tab = tab;
+  // "All 5 cities" only makes sense on the evaluation tab
+  const allOpt = $("city").querySelector('option[value="all"]');
+  allOpt.hidden = tab !== "eval";
+  allOpt.disabled = tab !== "eval";
+  if (tab !== "eval" && state.city === "all") { state.city = "Delhi"; $("city").value = "Delhi"; }
   document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
   document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${tab}`));
   document.querySelectorAll(".only-eval, .only-explore").forEach((el) => {
@@ -321,20 +537,27 @@ function setTab(tab) {
                        (tab === "explore" && el.classList.contains("only-explore")) ? "" : "none";
   });
   $("city").parentElement.style.display = tab === "about" ? "none" : "";
+  $("model").parentElement.style.display = tab === "about" ? "none" : "";
   refresh();
 }
 
 async function init() {
   meta = await api("/api/meta");
-  $("city").innerHTML = Object.keys(meta.cities).map((c) => `<option>${c}</option>`).join("");
+  $("model").innerHTML = Object.entries(meta.models).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join("");
+  $("city").innerHTML = `<option value="all">All 5 cities</option>` +
+    Object.keys(meta.cities).map((c) => `<option>${c}</option>`).join("");
   $("horizon").innerHTML = meta.horizons.map((h) => `<option value="${h}">${h} h ahead</option>`).join("");
+  $("model").value = state.model;
   $("city").value = state.city;
   $("horizon").value = state.horizon;
   $("meta-line").textContent = `Models trained ${meta.trained_at.slice(0, 10)} on ${meta.data_period}. ` +
-    `${meta.n_scored.toLocaleString()} out-of-sample forecasts scored.`;
+    `${meta.n_scored.toLocaleString()} out-of-sample forecasts scored per model.`;
+  $("model").onchange = (e) => { state.model = e.target.value; refresh(); };
   $("city").onchange = (e) => { state.city = e.target.value; refresh(); };
   $("horizon").onchange = (e) => { state.horizon = +e.target.value; refresh(); };
   $("start").onchange = (e) => { if (e.target.value) { state.start = e.target.value; refresh(); } };
+  $("dl-report").onclick = downloadReport;
+  $("dl-pdf").onclick = printReport;
   document.querySelectorAll(".tab").forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
   setTab("live");
 }

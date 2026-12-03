@@ -1,0 +1,3 @@
+# Extra packages needed only to retrain (python -m solarapp.train), not to run the web app
+-r requirements.txt
+torch

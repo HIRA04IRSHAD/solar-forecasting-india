@@ -66,3 +66,15 @@ tr.ours td { font-weight: 600; }
 .prose li { margin-bottom: 4px; }
 a { color: var(--accent); }
 .foot { color: var(--ink-2); font-size: 12px; padding-top: 4px; padding-bottom: 30px; }
+
+.downloads { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
+.btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.btn {
+  font: inherit; font-size: 13px; padding: 8px 12px; border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--axis); background: var(--surface); color: var(--ink); text-decoration: none;
+}
+.btn:hover { background: #f2f2f2; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.primary:hover { background: #1b64be; }
+.banner { background: #fff7e0; border: 1px solid #f2d27a; border-radius: 6px; padding: 8px 12px; color: var(--ink); }
+tr.sel td { font-weight: 600; background: #eef5fd; }

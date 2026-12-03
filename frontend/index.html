@@ -25,6 +25,9 @@
 
 <main class="wrap">
   <div class="filters">
+    <label>Model
+      <select id="model"></select>
+    </label>
     <label>City
       <select id="city"></select>
     </label>
@@ -35,6 +38,7 @@
       <input type="date" id="start" value="2025-06-01" min="2025-01-01" max="2025-12-24">
     </label>
   </div>
+  <p class="note banner" id="model-note" hidden></p>
 
   <!-- LIVE -->
   <section id="tab-live" class="panel active">
@@ -46,11 +50,18 @@
     </div>
     <div class="card">
       <div class="card-head">
-        <h2>Next 48 hours</h2>
-        <p class="note">Left of the line: observed GHI. Right: forecasts made now. Shaded band is the 10 to 90% range of the LightGBM forecast.</p>
+        <h2>Next 48 hours: <span class="model-name"></span></h2>
+        <p class="note">Left of the line: observed GHI. Right: forecasts made now. Shaded band is the 10 to 90% range of the selected model.</p>
       </div>
       <div class="chart-box tall"><canvas id="c-live"></canvas></div>
       <p class="note" id="live-status"></p>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <h2>All models, next 48 hours</h2>
+        <p class="note">The same live inputs run through every model that can run on this server.</p>
+      </div>
+      <div class="chart-box"><canvas id="c-live-all"></canvas></div>
     </div>
     <div class="card">
       <h2>Forecast table</h2>
@@ -60,28 +71,78 @@
 
   <!-- EVALUATION -->
   <section id="tab-eval" class="panel">
+    <div class="card downloads">
+      <div>
+        <h2>Download the analysis</h2>
+        <p class="note">For the selected model, city and horizon. The report holds every chart and table on this tab.</p>
+      </div>
+      <div class="btn-row">
+        <button class="btn primary" id="dl-report">Report (HTML)</button>
+        <button class="btn" id="dl-pdf">Report (PDF)</button>
+        <a class="btn" id="dl-metrics">Metrics CSV</a>
+        <a class="btn" id="dl-comparison">All models CSV</a>
+        <a class="btn" id="dl-preds">Predictions CSV</a>
+      </div>
+    </div>
+    <div class="tiles" id="eval-tiles"></div>
     <div class="card">
       <div class="card-head">
-        <h2>Error by forecast horizon <span class="muted" id="eval-scope"></span></h2>
-        <p class="note">RMSE in W/m2 on daytime hours, lower is better. Every number is out of sample (leave-one-month-out testing on 2025).</p>
+        <h2>All models compared at <span class="h-name"></span> <span class="muted scope"></span></h2>
+        <p class="note">RMSE in W/m2 on daytime hours, lower is better. Every number is out of sample (leave-one-month-out testing on 2025). The selected model is highlighted.</p>
+      </div>
+      <div class="chart-box"><canvas id="c-compare"></canvas></div>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <h2><span class="model-name"></span> vs baselines, by horizon <span class="muted scope"></span></h2>
+        <p class="note">RMSE in W/m2. The oracle weather line is an upper bound: a model given the true weather at the target hour (stand-in for a perfect ECMWF IFS forecast).</p>
       </div>
       <div class="chart-box"><canvas id="c-rmse"></canvas></div>
     </div>
     <div class="grid2">
       <div class="card">
-        <h2>Skill of LightGBM</h2>
-        <p class="note">Skill = 1 minus RMSE(LightGBM) / RMSE(baseline). Above 0 means LightGBM is better.</p>
+        <h2>Skill of <span class="model-name"></span></h2>
+        <p class="note">Skill = 1 minus RMSE(model) / RMSE(baseline). Above 0 means the model is better.</p>
         <div class="chart-box"><canvas id="c-skill"></canvas></div>
       </div>
       <div class="card">
+        <h2>Skill by city at <span class="h-name"></span></h2>
+        <p class="note">Skill of the selected model against each baseline, city by city.</p>
+        <div class="chart-box"><canvas id="c-city"></canvas></div>
+      </div>
+    </div>
+    <div class="grid2">
+      <div class="card">
+        <h2>Error by month</h2>
+        <p class="note">RMSE in W/m2 at <span class="h-name"></span>. Monsoon months are the hardest.</p>
+        <div class="chart-box"><canvas id="c-month"></canvas></div>
+      </div>
+      <div class="card">
+        <h2>Error by hour of day (IST)</h2>
+        <p class="note">RMSE in W/m2 at <span class="h-name"></span>, daytime hours only.</p>
+        <div class="chart-box"><canvas id="c-hour"></canvas></div>
+      </div>
+    </div>
+    <div class="grid2">
+      <div class="card">
         <h2>What drives the forecast</h2>
-        <p class="note">Share of LightGBM gain for the selected horizon.</p>
+        <p class="note">Permutation importance: share of the extra error when one input is shuffled, at <span class="h-name"></span>.</p>
         <div class="chart-box"><canvas id="c-imp"></canvas></div>
+        <p class="note" id="imp-note" hidden>Not available for the LSTM, which reads a 24 hour sequence instead of these inputs.</p>
+      </div>
+      <div class="card">
+        <h2>Predicted vs actual</h2>
+        <p class="note">A sample of hourly forecasts at <span class="h-name"></span>. Points on the diagonal are perfect.</p>
+        <div class="chart-box"><canvas id="c-scatter"></canvas></div>
       </div>
     </div>
     <div class="card">
-      <h2>Metrics table</h2>
+      <h2>Metrics: <span class="model-name"></span> and baselines</h2>
       <div class="table-scroll"><table id="tbl-metrics"></table></div>
+    </div>
+    <div class="card">
+      <h2>RMSE of every model (W/m2)</h2>
+      <div class="table-scroll"><table id="tbl-compare"></table></div>
     </div>
   </section>
 
@@ -89,7 +150,7 @@
   <section id="tab-explore" class="panel">
     <div class="card">
       <div class="card-head">
-        <h2>Hourly forecasts vs actual</h2>
+        <h2>Hourly forecasts vs actual: <span class="model-name"></span></h2>
         <p class="note">Out-of-sample forecasts for the chosen week and horizon. Actual is ERA5 GHI.</p>
       </div>
       <div class="chart-box tall"><canvas id="c-hist"></canvas></div>
@@ -108,7 +169,16 @@
     <div class="card prose">
       <h2>How it works</h2>
       <p>The model predicts the <b>clear-sky index</b>: measured GHI divided by the GHI a cloudless sky would give at that sun position. This removes the daily sun cycle so the model only has to learn clouds and haze. Forecast GHI is the predicted index times clear-sky GHI.</p>
-      <p>Inputs are only what is known when the forecast is made: the latest clear-sky index and its trend, cloud cover now and over the last 6 and 24 hours, recent rain, temperature, humidity, wind, pressure changes, the target hour and day of year, the climatological index and the city. One LightGBM model is trained per horizon (1, 6, 12, 24 and 48 hours) on all five cities together, plus two quantile models for the 10 to 90% band.</p>
+      <p>Inputs are only what is known when the forecast is made: the latest clear-sky index and its trend, cloud cover now and over the last 6 and 24 hours, recent rain, temperature, humidity, wind, pressure changes, the target hour and day of year, the climatological index and the city. One model is trained per horizon (1, 6, 12, 24 and 48 hours) on all five cities together.</p>
+      <h3>Models you can choose</h3>
+      <ul>
+        <li><b>LightGBM</b>, <b>XGBoost</b> and <b>HistGradientBoosting</b>: gradient boosted decision trees, three implementations.</li>
+        <li><b>Random Forest</b>: many deep decision trees averaged.</li>
+        <li><b>Linear regression (Ridge)</b>: a straight-line model, the simplest machine learning reference.</li>
+        <li><b>Neural network (MLP)</b>: a small two-layer network on the same inputs.</li>
+        <li><b>LSTM</b>: a recurrent neural network that reads the last 24 hours of weather as a sequence. It was trained and tested offline with PyTorch; PyTorch is too large for the free server, so the LSTM appears in the evaluation but not in live forecasts.</li>
+      </ul>
+      <p>All models predict the same target from the same information and are tested the same way, so their scores can be compared directly. The 10 to 90% band comes from two extra quantile models for LightGBM, and from each model's own out-of-sample errors for the others.</p>
       <h3>Baselines</h3>
       <ul>
         <li><b>Climatology</b>: the typical clear-sky index for that city, hour and season (plus or minus 45 days).</li>
