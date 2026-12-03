@@ -62,11 +62,14 @@ class LiveForecaster:
                 kind = "point" if name == "lightgbm" else name
                 self._models[key] = lgb.Booster(model_file=path(f"h{h}_{kind}.txt"))
             elif name == "xgboost":
-                m = xgb.XGBRegressor()
+                m = xgb.XGBRegressor(n_jobs=1)
                 m.load_model(path(f"h{h}_xgboost.json"))
                 self._models[key] = m
             else:
-                self._models[key] = joblib.load(path(f"h{h}_{name}.joblib"))
+                m = joblib.load(path(f"h{h}_{name}.joblib"))
+                if hasattr(m, "n_jobs"):
+                    m.n_jobs = 1          # a 48-row prediction is faster without threads
+                self._models[key] = m
         return self._models[key]
 
     def load_all(self) -> None:
@@ -135,16 +138,33 @@ class LiveForecaster:
                                 "wind_u", "wind_v", "wind", "pres_hpa"]] = np.nan
 
         # one feature row per lead time (1 to 48 h), all made at the issue time
+        # inputs known now are the same for every lead time: compute them once, then add
+        # the target-time quantities (sun position, calendar, same hour yesterday) per lead
+        base = M.make_features(d, 1, require_target=False).loc[issue]
         frames = []
         for lead in LEADS:
-            f = M.make_features(d, lead, require_target=False).loc[[issue]].copy()
-            tgt = f["target_time"].iloc[0]
+            tgt = issue + pd.Timedelta(hours=lead)
             ist = tgt + pd.Timedelta(hours=5, minutes=30)
+            back = 24 * int(np.ceil(lead / 24))
+            prev = issue + pd.Timedelta(hours=lead - back)
+            hr = ist.hour + ist.minute / 60
             table = self.clim.get(city, {}).get(str(ist.hour))
-            f["kc_clim"] = table[tgt.dayofyear - 1] if table else np.nan
-            f["lead"], f["model_horizon"] = lead, model_horizon(lead)
-            frames.append(f)
-        F = pd.concat(frames).reset_index(drop=True)
+            row = base.copy()
+            row["target_time"] = tgt
+            row["cs_tgt"], row["cosz_tgt"] = d.at[tgt, "ghi_cs"], d.at[tgt, "cosz"]
+            row["hour_sin"], row["hour_cos"] = np.sin(2 * np.pi * hr / 24), np.cos(2 * np.pi * hr / 24)
+            row["doy_sin"] = np.sin(2 * np.pi * tgt.dayofyear / 365.25)
+            row["doy_cos"] = np.cos(2 * np.pi * tgt.dayofyear / 365.25)
+            row["kc_same_hour_prev"] = d.at[prev, "kc"]
+            row["ghi_same_hour_prev"] = d.at[prev, "ghi"]
+            row["kc_clim"] = table[tgt.dayofyear - 1] if table else np.nan
+            row["lead"], row["model_horizon"] = lead, model_horizon(lead)
+            frames.append(row)
+        F = pd.DataFrame(frames).reset_index(drop=True)
+        for c in FEATS + ["cs_tgt", "kc_clim", "kc_last", "ghi_same_hour_prev"]:
+            F[c] = pd.to_numeric(F[c])
+        F["lead"] = F["lead"].astype(int)
+        F["model_horizon"] = F["model_horizon"].astype(int)
         cs = F["cs_tgt"].values
         day = cs >= M.CS_MIN
         night_kc = F["kc_clim"].fillna(0.7).values        # model not trained at night/twilight
