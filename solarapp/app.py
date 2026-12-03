@@ -58,7 +58,7 @@ def _check(city: str | None, horizon: int | None):
 def warm_up():
     """Load models and predictions once at start, so the first visitor doesn't wait."""
     predictions()
-    forecaster()
+    forecaster().load_all()
 
 
 # ------------------------------------------------------------------ API

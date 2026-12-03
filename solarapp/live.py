@@ -69,6 +69,11 @@ class LiveForecaster:
                 self._models[key] = joblib.load(path(f"h{h}_{name}.joblib"))
         return self._models[key]
 
+    def load_all(self) -> None:
+        for h in M.HORIZONS:
+            for name in Z.SERVABLE + ["q10", "q90"]:
+                self.model(name, h)
+
     def predict_kc(self, name: str, h: int, X: pd.DataFrame) -> np.ndarray:
         return np.clip(self.model(name, h).predict(X), 0, 1.5)
 
