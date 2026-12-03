@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Solar Forecasting for Indian Cities</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+</head>
+<body>
+<header class="top">
+  <div class="wrap top-inner">
+    <div>
+      <h1>Solar Forecasting for Indian Cities</h1>
+      <p class="sub">Hourly solar irradiance (GHI) forecasts 1 to 48 hours ahead with LightGBM, compared with climatology, persistence and numerical weather prediction.</p>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="live">Live forecast</button>
+      <button class="tab" data-tab="eval">Model evaluation</button>
+      <button class="tab" data-tab="explore">Explore 2025</button>
+      <button class="tab" data-tab="about">About</button>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="filters">
+    <label>City
+      <select id="city"></select>
+    </label>
+    <label class="only-eval only-explore">Horizon
+      <select id="horizon"></select>
+    </label>
+    <label class="only-explore">Week starting
+      <input type="date" id="start" value="2025-06-01" min="2025-01-01" max="2025-12-24">
+    </label>
+  </div>
+
+  <!-- LIVE -->
+  <section id="tab-live" class="panel active">
+    <div class="tiles">
+      <div class="tile"><div class="tile-label">Forecast issued (IST)</div><div class="tile-value" id="t-issue">...</div></div>
+      <div class="tile"><div class="tile-label">Solar energy, next 24 h</div><div class="tile-value"><span id="t-energy">...</span> <small>kWh/m2</small></div></div>
+      <div class="tile"><div class="tile-label">Cloud cover now</div><div class="tile-value"><span id="t-cloud">...</span> <small>%</small></div></div>
+      <div class="tile"><div class="tile-label">Temperature / humidity</div><div class="tile-value"><span id="t-temp">...</span></div></div>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <h2>Next 48 hours</h2>
+        <p class="note">Left of the line: observed GHI. Right: forecasts made now. Shaded band is the 10 to 90% range of the LightGBM forecast.</p>
+      </div>
+      <div class="chart-box tall"><canvas id="c-live"></canvas></div>
+      <p class="note" id="live-status"></p>
+    </div>
+    <div class="card">
+      <h2>Forecast table</h2>
+      <div class="table-scroll"><table id="tbl-live"></table></div>
+    </div>
+  </section>
+
+  <!-- EVALUATION -->
+  <section id="tab-eval" class="panel">
+    <div class="card">
+      <div class="card-head">
+        <h2>Error by forecast horizon <span class="muted" id="eval-scope"></span></h2>
+        <p class="note">RMSE in W/m2 on daytime hours, lower is better. Every number is out of sample (leave-one-month-out testing on 2025).</p>
+      </div>
+      <div class="chart-box"><canvas id="c-rmse"></canvas></div>
+    </div>
+    <div class="grid2">
+      <div class="card">
+        <h2>Skill of LightGBM</h2>
+        <p class="note">Skill = 1 minus RMSE(LightGBM) / RMSE(baseline). Above 0 means LightGBM is better.</p>
+        <div class="chart-box"><canvas id="c-skill"></canvas></div>
+      </div>
+      <div class="card">
+        <h2>What drives the forecast</h2>
+        <p class="note">Share of LightGBM gain for the selected horizon.</p>
+        <div class="chart-box"><canvas id="c-imp"></canvas></div>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Metrics table</h2>
+      <div class="table-scroll"><table id="tbl-metrics"></table></div>
+    </div>
+  </section>
+
+  <!-- EXPLORE -->
+  <section id="tab-explore" class="panel">
+    <div class="card">
+      <div class="card-head">
+        <h2>Hourly forecasts vs actual</h2>
+        <p class="note">Out-of-sample forecasts for the chosen week and horizon. Actual is ERA5 GHI.</p>
+      </div>
+      <div class="chart-box tall"><canvas id="c-hist"></canvas></div>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <h2>Daily solar energy through 2025</h2>
+        <p class="note">kWh/m2 per day. Click a point to jump the hourly chart to that week.</p>
+      </div>
+      <div class="chart-box"><canvas id="c-daily"></canvas></div>
+    </div>
+  </section>
+
+  <!-- ABOUT -->
+  <section id="tab-about" class="panel">
+    <div class="card prose">
+      <h2>How it works</h2>
+      <p>The model predicts the <b>clear-sky index</b>: measured GHI divided by the GHI a cloudless sky would give at that sun position. This removes the daily sun cycle so the model only has to learn clouds and haze. Forecast GHI is the predicted index times clear-sky GHI.</p>
+      <p>Inputs are only what is known when the forecast is made: the latest clear-sky index and its trend, cloud cover now and over the last 6 and 24 hours, recent rain, temperature, humidity, wind, pressure changes, the target hour and day of year, the climatological index and the city. One LightGBM model is trained per horizon (1, 6, 12, 24 and 48 hours) on all five cities together, plus two quantile models for the 10 to 90% band.</p>
+      <h3>Baselines</h3>
+      <ul>
+        <li><b>Climatology</b>: the typical clear-sky index for that city, hour and season (plus or minus 45 days).</li>
+        <li><b>Persistence</b>: GHI at the same clock hour on the last observed day.</li>
+        <li><b>Smart persistence</b>: the latest clear-sky index carried forward.</li>
+        <li><b>Oracle weather</b> (evaluation only): a model that is given the true weather at the target hour. It stands in for a perfect numerical weather forecast such as ECMWF IFS and shows how much a weather forecast could add.</li>
+        <li><b>ECMWF IFS</b> (live tab only): the real IFS 0.25 degree radiation forecast, via Open-Meteo.</li>
+      </ul>
+      <h3>Data</h3>
+      <p>Training and evaluation use hourly ERA5 reanalysis for 2025 at Delhi, Jaipur, Kolkata, Chennai and Bangalore. The live tab feeds the trained models with the last few days of hourly weather from Open-Meteo, so live forecasts are a demonstration of the model on new data; their accuracy has not been scored.</p>
+      <h3>Limitations</h3>
+      <ul>
+        <li>Only one year of data, so climatology is built from 11 months.</li>
+        <li>ERA5 GHI is itself model output (about 28 km grid), not a pyranometer.</li>
+        <li>The 10 to 90% band covers about 70% of outcomes, so it is a little too narrow.</li>
+        <li>Live inputs come from a different source than training data, which can add bias.</li>
+      </ul>
+      <p class="muted" id="meta-line"></p>
+      <p><a href="/docs">API documentation</a></p>
+    </div>
+  </section>
+</main>
+<footer class="wrap foot">4th year project. Data: ERA5 (Copernicus), Open-Meteo, ECMWF IFS open data.</footer>
+<script src="/static/app.js"></script>
+</body>
+</html>

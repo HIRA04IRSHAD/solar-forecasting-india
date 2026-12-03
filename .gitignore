@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+train.log
+data/raw_netcdf/
+data/csv/*_Q1.csv
+data/csv/*_Apr-Jun_2025.csv
+data/csv/*_Jul-Sep_2025.csv
+data/csv/*_Oct-Dec_2025.csv
+docs/
+server.log

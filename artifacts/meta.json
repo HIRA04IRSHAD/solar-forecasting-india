@@ -1,0 +1,74 @@
+{
+  "trained_at": "2026-12-03T17:43:32+00:00",
+  "horizons": [
+    1,
+    6,
+    12,
+    24,
+    48
+  ],
+  "cities": {
+    "Delhi": [
+      28.61,
+      77.21
+    ],
+    "Jaipur": [
+      26.92,
+      75.79
+    ],
+    "Kolkata": [
+      22.57,
+      88.36
+    ],
+    "Chennai": [
+      13.08,
+      80.27
+    ],
+    "Bangalore": [
+      12.97,
+      77.59
+    ]
+  },
+  "features": [
+    "kc_last",
+    "kc_mean_day",
+    "kc_trend",
+    "ghi_now",
+    "ghi_mean24",
+    "cloud",
+    "cloud_mean6",
+    "cloud_mean24",
+    "cloud_trend6",
+    "precip_6h",
+    "precip_24h",
+    "temp_c",
+    "dewdep",
+    "rh",
+    "wind",
+    "wind_u",
+    "wind_v",
+    "pres_anom24",
+    "pres_tend3",
+    "pres_tend24",
+    "cs_tgt",
+    "cosz_tgt",
+    "hour_sin",
+    "hour_cos",
+    "doy_sin",
+    "doy_cos",
+    "kc_same_hour_prev",
+    "kc_clim",
+    "lat",
+    "lon",
+    "city_code"
+  ],
+  "band_coverage": {
+    "1": 0.7266,
+    "6": 0.7043,
+    "12": 0.6917,
+    "24": 0.6948,
+    "48": 0.6556
+  },
+  "n_scored": 102073,
+  "data_period": "2025-01-01 to 2025-12-31 (ERA5, hourly)"
+}
