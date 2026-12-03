@@ -4,27 +4,43 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Solar Forecasting for Indian Cities</title>
-  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/style.css?v=3">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 48 48%22%3E%3Ccircle cx=%2224%22 cy=%2224%22 r=%2212%22 fill=%22%23ffb627%22/%3E%3C/svg%3E">
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
 <body>
-<header class="top">
-  <div class="wrap top-inner">
-    <div>
-      <h1>Solar Forecasting for Indian Cities</h1>
-      <p class="sub">Hourly solar irradiance (GHI) forecasts 1 to 48 hours ahead with LightGBM, compared with climatology, persistence and numerical weather prediction.</p>
+<header class="hero">
+  <div class="sun" aria-hidden="true"></div>
+  <div class="wrap hero-inner">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 48 48" aria-hidden="true">
+        <circle cx="24" cy="24" r="9" fill="#ffb627"/>
+        <g stroke="#ffb627" stroke-width="3" stroke-linecap="round">
+          <path d="M24 4v6M24 38v6M4 24h6M38 24h6M9.9 9.9l4.2 4.2M33.9 33.9l4.2 4.2M9.9 38.1l4.2-4.2M33.9 14.1l4.2-4.2"/>
+        </g>
+      </svg>
+      <span>SolarCast India</span>
+    </div>
+    <h1>Forecasting sunshine for five Indian cities</h1>
+    <p class="sub">Hourly solar irradiance (GHI) 1 to 48 hours ahead. Seven machine learning models, tested against climatology, persistence and ECMWF weather forecasts.</p>
+    <div class="stats">
+      <div><b>5</b><span>cities</span></div>
+      <div><b>7</b><span>ML models</span></div>
+      <div><b>1 to 48 h</b><span>ahead</span></div>
+      <div><b id="hero-skill">...</b><span>RMSE cut vs best baseline, 6 h</span></div>
     </div>
     <nav class="tabs" role="tablist">
       <button class="tab active" data-tab="live">Live forecast</button>
       <button class="tab" data-tab="eval">Model evaluation</button>
       <button class="tab" data-tab="explore">Explore 2025</button>
-      <button class="tab" data-tab="about">About</button>
+      <button class="tab" data-tab="why">Why it matters</button>
+      <button class="tab" data-tab="about">How it works</button>
     </nav>
   </div>
 </header>
 
 <main class="wrap">
-  <div class="filters">
+  <div class="filters card">
     <label>Model
       <select id="model"></select>
     </label>
@@ -164,10 +180,56 @@
     </div>
   </section>
 
+  <!-- WHY IT MATTERS -->
+  <section id="tab-why" class="panel">
+    <div class="tiles">
+      <div class="tile"><div class="tile-label">India's installed solar</div><div class="tile-value">~175 <small>GW, Oct 2026</small></div></div>
+      <div class="tile"><div class="tile-label">Non-fossil target</div><div class="tile-value">500 <small>GW by 2030</small></div></div>
+      <div class="tile"><div class="tile-label">Grid scheduling block</div><div class="tile-value">15 <small>minutes</small></div></div>
+      <div class="tile"><div class="tile-label">Solar tolerance band</div><div class="tile-value">&plusmn;10% <small>of capacity</small></div></div>
+    </div>
+    <div class="card prose">
+      <h2>Why forecast sunshine?</h2>
+      <p>Solar power now makes up more than half of India's renewable capacity, about 175 GW by October 2026 according to the Ministry of New and Renewable Energy. Unlike a coal plant, a solar plant cannot choose its output: a passing cloud band can cut a plant's production by more than half within minutes, and a monsoon day can deliver a third of the energy of a clear one. The electricity grid has to match supply and demand every moment, so the people running it need to know in advance how much sunshine is coming.</p>
+      <div class="uses">
+        <div><h3>Grid operators</h3><p>Load despatch centres plan the day ahead and every 15 minute block. Good solar forecasts mean fewer expensive backup plants kept running "just in case", and fewer emergency cuts.</p></div>
+        <div><h3>Solar plant owners</h3><p>Plants declare a schedule in 15 minute blocks. Under CERC deviation settlement rules, missing the schedule by more than a tolerance band (around 10% of available capacity for solar) costs money, so forecast accuracy goes straight to revenue.</p></div>
+        <div><h3>Power traders</h3><p>Energy is bought and sold on exchanges in day-ahead and real-time markets. Knowing tomorrow's solar output helps set prices and bids.</p></div>
+        <div><h3>Batteries and storage</h3><p>A forecast tells a battery when to charge from midday sun and when to hold energy for the evening peak.</p></div>
+        <div><h3>Rooftop and farms</h3><p>Rooftop owners, solar pumps and mini-grids can plan when to run heavy loads, irrigation and maintenance.</p></div>
+        <div><h3>Climate goals</h3><p>India aims for 500 GW of non-fossil capacity by 2030. Reliable forecasting is what lets a grid absorb that much variable power safely.</p></div>
+      </div>
+      <h3>What this project shows</h3>
+      <ul>
+        <li>For the next 1 to 12 hours, machine learning on recent weather beats the standard baselines by 15 to 25% in RMSE.</li>
+        <li>For a day or two ahead, today's weather alone is not enough: every model ends up only a little better than climatology.</li>
+        <li>The oracle weather test shows that adding real weather forecasts (such as ECMWF IFS) could cut the day-ahead error by about 40%. That is the clearest next step.</li>
+      </ul>
+      <p class="muted">Sources: MNRE installed capacity (via PIB and trade press, Oct 2026); CERC Deviation Settlement Mechanism regulations. Tolerance bands are under revision, check the latest CERC order.</p>
+    </div>
+  </section>
+
   <!-- ABOUT -->
   <section id="tab-about" class="panel">
     <div class="card prose">
-      <h2>How it works</h2>
+      <h2>The physics in short</h2>
+      <p><b>Global horizontal irradiance (GHI)</b> is the solar power reaching a flat surface on the ground, in watts per square metre (W/m2). It is the sum of the direct beam from the sun and the diffuse light scattered by the sky and clouds. Summed over a day it gives energy in kWh/m2, which is what a panel converts into electricity (a typical module turns 18 to 22% of it into power).</p>
+      <p>How much arrives depends on two things. The first is <b>geometry</b>: the solar zenith angle z, set by latitude, day of year and time of day. Without clouds GHI follows it closely; this project uses the Haurwitz clear-sky model, GHI<sub>clear</sub> = 1098 &middot; cos z &middot; exp(&minus;0.057 / cos z). The second is the <b>atmosphere</b>: clouds, haze, dust and humidity, which are what make forecasting hard. Over India they follow the seasons: clear dry winters in the north (apart from fog), pre-monsoon dust, and heavy convective cloud during the monsoon from June to September.</p>
+      <div class="formula">
+        <div><b>Clear-sky index</b><span>k<sub>c</sub> = GHI / GHI<sub>clear</sub></span><small>1 = clear sky, near 0 = thick cloud</small></div>
+        <div><b>Forecast</b><span>GHI<sub>fc</sub> = k<sub>c,fc</sub> &middot; GHI<sub>clear</sub></span><small>the model only has to learn clouds</small></div>
+        <div><b>Skill score</b><span>S = 1 &minus; RMSE<sub>model</sub> / RMSE<sub>baseline</sub></span><small>above 0 beats the baseline</small></div>
+      </div>
+      <h3>Forecast horizons</h3>
+      <ul>
+        <li><b>Minutes to a few hours (nowcasting):</b> clouds move slowly, so recent observations and satellite images carry most of the information. Smart persistence is already strong at 1 hour.</li>
+        <li><b>Several hours to a day (intraday):</b> recent weather still helps, especially humidity, cloud trends and pressure tendency. This is where machine learning gains the most.</li>
+        <li><b>A day or more (day-ahead):</b> new weather systems arrive that today's local observations cannot see. Numerical weather prediction models such as ECMWF IFS, which simulate the whole atmosphere, are needed.</li>
+      </ul>
+      <h3>Error measures</h3>
+      <p>RMSE = &radic;(mean of (forecast &minus; actual)<sup>2</sup>) punishes big misses. MAE is the mean absolute error. nRMSE is RMSE as a percentage of mean GHI. R<sup>2</sup> is the share of the variation the forecast explains. All are computed on daytime hours only, since forecasting night-time zeros is trivial.</p>
+
+      <h2>How this project works</h2>
       <p>The model predicts the <b>clear-sky index</b>: measured GHI divided by the GHI a cloudless sky would give at that sun position. This removes the daily sun cycle so the model only has to learn clouds and haze. Forecast GHI is the predicted index times clear-sky GHI.</p>
       <p>Inputs are only what is known when the forecast is made: the latest clear-sky index and its trend, cloud cover now and over the last 6 and 24 hours, recent rain, temperature, humidity, wind, pressure changes, the target hour and day of year, the climatological index and the city. One model is trained per horizon (1, 6, 12, 24 and 48 hours) on all five cities together.</p>
       <h3>Models you can choose</h3>
@@ -202,6 +264,6 @@
   </section>
 </main>
 <footer class="wrap foot">4th year project. Data: ERA5 (Copernicus), Open-Meteo, ECMWF IFS open data.</footer>
-<script src="/static/app.js"></script>
+<script src="/static/app.js?v=3"></script>
 </body>
 </html>

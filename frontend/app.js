@@ -519,7 +519,7 @@ async function loadExplore() {
 // ------------------------------------------------------------- wiring
 function refresh() {
   fillNames();
-  const run = { live: loadLive, eval: loadEval, explore: loadExplore, about: async () => {} }[state.tab];
+  const run = { live: loadLive, eval: loadEval, explore: loadExplore, about: async () => {}, why: async () => {} }[state.tab];
   run().catch((e) => console.error(e));
 }
 
@@ -536,8 +536,8 @@ function setTab(tab) {
     el.style.display = (tab === "eval" && el.classList.contains("only-eval")) ||
                        (tab === "explore" && el.classList.contains("only-explore")) ? "" : "none";
   });
-  $("city").parentElement.style.display = tab === "about" ? "none" : "";
-  $("model").parentElement.style.display = tab === "about" ? "none" : "";
+  const info = tab === "about" || tab === "why";
+  $("city").parentElement.parentElement.style.display = info ? "none" : "";
   refresh();
 }
 
@@ -560,6 +560,11 @@ async function init() {
   $("dl-pdf").onclick = printReport;
   document.querySelectorAll(".tab").forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
   setTab("live");
+  api("/api/metrics").then((m) => {
+    const r = (x) => m.find((row) => row.model === x && row.horizon === 6).RMSE;
+    const best = Math.min(...BASELINES.map(r));
+    $("hero-skill").textContent = `${Math.round((1 - r("lightgbm") / best) * 100)}%`;
+  }).catch(() => {});
 }
 
 init();
