@@ -29,6 +29,13 @@ LEADS = list(range(1, 49))
 FEATS = M.NOW_FEATURES + M.TARGET_TIME_FEATURES
 
 
+def request_params(lat: float, lon: float, ifs: bool = False) -> dict:
+    p = dict(latitude=lat, longitude=lon, timezone="GMT", wind_speed_unit="ms")
+    if ifs:
+        return dict(p, hourly="shortwave_radiation", forecast_days=3, models="ecmwf_ifs025")
+    return dict(p, hourly=HOURLY, past_days=4, forecast_days=3)
+
+
 def model_horizon(lead: int) -> int:
     """Each lead time uses the model trained for the nearest horizon at or above it."""
     return next(h for h in M.HORIZONS if h >= lead)
@@ -45,45 +52,54 @@ class LiveForecaster:
         self._cache: dict[str, tuple[float, dict]] = {}
 
     # ------------------------------------------------------------ data
-    def fetch(self, city: str) -> tuple[pd.DataFrame, pd.Series | None]:
+    def fetch(self, city: str) -> tuple[dict, dict | None]:
+        """Server-side fetch of the raw Open-Meteo JSON (fallback when the browser can't)."""
         lat, lon = M.CITIES[city]
-        common = dict(latitude=lat, longitude=lon, timezone="GMT", wind_speed_unit="ms")
         with httpx.Client(timeout=20) as c:
-            r = c.get(OPEN_METEO, params=dict(common, hourly=HOURLY, past_days=4, forecast_days=3))
+            r = c.get(OPEN_METEO, params=request_params(lat, lon))
             r.raise_for_status()
-            h = r.json()["hourly"]
             ifs = None
             try:
-                r2 = c.get(OPEN_METEO, params=dict(common, hourly="shortwave_radiation",
-                                                   forecast_days=3, models="ecmwf_ifs025"))
+                r2 = c.get(OPEN_METEO, params=request_params(lat, lon, ifs=True))
                 r2.raise_for_status()
-                h2 = r2.json()["hourly"]
-                ifs = pd.Series(h2["shortwave_radiation"], index=pd.to_datetime(h2["time"]),
-                                dtype=float)
+                ifs = r2.json()["hourly"]
             except Exception:
                 pass
+        return r.json()["hourly"], ifs
+
+    @staticmethod
+    def to_frame(h: dict, ifs_h: dict | None) -> tuple[pd.DataFrame, pd.Series | None]:
+        """Open-Meteo hourly JSON -> DataFrame with the same columns as the ERA5 CSVs."""
         t = pd.to_datetime(h["time"])
-        ws = np.array(h["wind_speed_10m"], dtype=float)
-        wd = np.deg2rad(np.array(h["wind_direction_10m"], dtype=float))
+        col = lambda k: np.array([np.nan if v is None else v for v in h[k]], dtype=float)
+        ws = col("wind_speed_10m")
+        wd = np.deg2rad(col("wind_direction_10m"))
         raw = pd.DataFrame({
-            "solar_radiation_Wm2": np.array(h["shortwave_radiation"], dtype=float),
-            "cloud_cover_fraction": np.array(h["cloud_cover"], dtype=float) / 100,
-            "total_precip_m": np.array(h["precipitation"], dtype=float) / 1000,
-            "temperature_C": np.array(h["temperature_2m"], dtype=float),
-            "dewpoint_K": np.array(h["dew_point_2m"], dtype=float) + 273.15,
+            "solar_radiation_Wm2": col("shortwave_radiation"),
+            "cloud_cover_fraction": col("cloud_cover") / 100,
+            "total_precip_m": col("precipitation") / 1000,
+            "temperature_C": col("temperature_2m"),
+            "dewpoint_K": col("dew_point_2m") + 273.15,
             "wind_speed_ms": ws,
             "wind_u_ms": -ws * np.sin(wd),
             "wind_v_ms": -ws * np.cos(wd),
-            "surface_pressure_Pa": np.array(h["surface_pressure"], dtype=float) * 100,
+            "surface_pressure_Pa": col("surface_pressure") * 100,
         }, index=t)
+        ifs = None
+        if ifs_h and ifs_h.get("time"):
+            ifs = pd.Series([np.nan if v is None else v for v in ifs_h["shortwave_radiation"]],
+                            index=pd.to_datetime(ifs_h["time"]), dtype=float)
         return raw, ifs
 
     # ------------------------------------------------------------ forecast
-    def forecast(self, city: str) -> dict:
-        hit = self._cache.get(city)
-        if hit and time.time() - hit[0] < CACHE_SECONDS:
-            return hit[1]
-        raw, ifs = self.fetch(city)
+    def forecast(self, city: str, hourly: dict | None = None, ifs_hourly: dict | None = None) -> dict:
+        """Forecast from raw Open-Meteo JSON sent by the browser, or fetched here if not given."""
+        if hourly is None:
+            hit = self._cache.get(city)
+            if hit and time.time() - hit[0] < CACHE_SECONDS:
+                return hit[1]
+            hourly, ifs_hourly = self.fetch(city)
+        raw, ifs = self.to_frame(hourly, ifs_hourly)
         now = pd.Timestamp.now("UTC").tz_localize(None).floor("h")
         issue = min(now, raw.index.max() - pd.Timedelta(hours=49))
         # everything after the issue time is unknown to our model: blank it out

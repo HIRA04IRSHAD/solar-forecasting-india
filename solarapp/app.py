@@ -12,6 +12,7 @@ from functools import lru_cache
 import numpy as np
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Query
+from pydantic import BaseModel
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -129,6 +130,25 @@ def live(city: str = "Delhi"):
         return forecaster().forecast(city)
     except Exception as e:  # network trouble upstream
         raise HTTPException(502, f"live weather source unavailable: {e}")
+
+
+class LiveInput(BaseModel):
+    city: str
+    hourly: dict
+    ifs_hourly: dict | None = None
+
+
+@app.post("/api/live")
+def live_from_browser(body: LiveInput):
+    """Same as GET /api/live, but the browser sends the Open-Meteo data it fetched itself.
+    Free weather APIs rate-limit shared cloud servers, so the dashboard uses this route."""
+    _check(body.city, None)
+    if len(body.hourly.get("time", [])) > 24 * 10:
+        raise HTTPException(413, "too much data")
+    try:
+        return forecaster().forecast(body.city, body.hourly, body.ifs_hourly)
+    except (KeyError, ValueError, TypeError) as e:
+        raise HTTPException(422, f"could not read weather data: {e}")
 
 
 # ------------------------------------------------------------------ frontend

@@ -78,11 +78,37 @@ function shortTime(s) {
 }
 
 // ------------------------------------------------------------- live tab
+// The browser fetches live weather from Open-Meteo itself (free, no key) and sends it to
+// the API, which runs the model. Shared cloud servers get rate-limited by Open-Meteo, so
+// the server only fetches on its own as a fallback.
+const OM = "https://api.open-meteo.com/v1/forecast";
+const OM_VARS = "shortwave_radiation,cloud_cover,precipitation,temperature_2m,dew_point_2m," +
+                "wind_speed_10m,wind_direction_10m,surface_pressure";
+async function liveForecast(city) {
+  const [lat, lon] = meta.cities[city];
+  const base = `${OM}?latitude=${lat}&longitude=${lon}&timezone=GMT&wind_speed_unit=ms`;
+  try {
+    const [w, ifs] = await Promise.all([
+      fetch(`${base}&hourly=${OM_VARS}&past_days=4&forecast_days=3`).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); }),
+      fetch(`${base}&hourly=shortwave_radiation&forecast_days=3&models=ecmwf_ifs025`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    ]);
+    const r = await fetch("/api/live", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ city, hourly: w.hourly, ifs_hourly: ifs ? ifs.hourly : null }),
+    });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+    return r.json();
+  } catch (e) {
+    console.warn("browser weather fetch failed, asking the server instead", e);
+    return api(`/api/live?city=${city}`);
+  }
+}
+
 async function loadLive() {
   $("live-status").textContent = "Fetching live weather and running the model...";
   let d;
   try {
-    d = await api(`/api/live?city=${state.city}`);
+    d = await liveForecast(state.city);
   } catch (e) {
     $("live-status").textContent = `Live forecast unavailable: ${e.message}`;
     return;
