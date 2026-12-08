@@ -3,43 +3,83 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Solar Forecasting for Indian Cities</title>
-  <link rel="stylesheet" href="/static/style.css?v=3">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 48 48%22%3E%3Ccircle cx=%2224%22 cy=%2224%22 r=%2212%22 fill=%22%23ffb627%22/%3E%3C/svg%3E">
+  <title>SolarCast India: AI solar forecasting</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/style.css?v=5">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 48 48%22%3E%3Ccircle cx=%2224%22 cy=%2224%22 r=%2212%22 fill=%22%23f5c400%22/%3E%3C/svg%3E">
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
 <body>
-<header class="hero">
-  <div class="sun" aria-hidden="true"></div>
-  <div class="wrap hero-inner">
-    <div class="brand">
-      <svg class="logo" viewBox="0 0 48 48" aria-hidden="true">
-        <circle cx="24" cy="24" r="9" fill="#ffb627"/>
-        <g stroke="#ffb627" stroke-width="3" stroke-linecap="round">
+<div class="progress" id="progress"></div>
+
+<!-- ======================= NAV ======================= -->
+<nav class="topnav">
+  <div class="nav-inner">
+    <a class="logo-pill" href="#top" aria-label="SolarCast home">
+      <svg viewBox="0 0 48 48" aria-hidden="true">
+        <circle cx="24" cy="24" r="9" fill="#f5c400"/>
+        <g stroke="#1a7f37" stroke-width="3.2" stroke-linecap="round">
           <path d="M24 4v6M24 38v6M4 24h6M38 24h6M9.9 9.9l4.2 4.2M33.9 33.9l4.2 4.2M9.9 38.1l4.2-4.2M33.9 14.1l4.2-4.2"/>
         </g>
       </svg>
-      <span>SolarCast India</span>
+      <span>Solar<b>Cast</b></span>
+    </a>
+    <div class="navlinks" role="tablist">
+      <button class="tab active" data-tab="live">Live</button>
+      <button class="tab" data-tab="eval">Evaluation</button>
+      <button class="tab" data-tab="explore">Explore 2025</button>
+      <button class="tab" data-tab="why">Why it matters</button>
+      <button class="tab" data-tab="about">How it works</button>
     </div>
-    <h1>Forecasting sunshine for five Indian cities</h1>
-    <p class="sub">Hourly solar irradiance (GHI) 1 to 48 hours ahead. Seven machine learning models, tested against climatology, persistence and ECMWF weather forecasts.</p>
+    <a class="nav-cta" href="#" data-go="eval" data-target="downloads">Get the report</a>
+  </div>
+</nav>
+
+<!-- ======================= HERO ======================= -->
+<header class="hero" id="top">
+  <canvas id="hero-net" aria-hidden="true"></canvas>
+  <div class="wrap hero-inner">
+    <p class="eyebrow">AI solar forecasting for India</p>
+    <h1 class="headline"><span class="w">Forecast</span> <span class="w">the</span><br><span class="w accent">Sun.</span></h1>
+    <p class="sub">Hourly solar irradiance for Delhi, Jaipur, Kolkata, Chennai and Bangalore, 1 to 48 hours ahead. Seven machine learning models, tested against climatology, persistence and ECMWF weather forecasts.</p>
+    <div class="hero-actions">
+      <a class="btn-hero" href="#" data-go="live">See today's forecast</a>
+      <a class="btn-ghost" href="#" data-go="eval">Compare the models</a>
+    </div>
     <div class="stats">
       <div><b>5</b><span>cities</span></div>
       <div><b>7</b><span>ML models</span></div>
       <div><b>1 to 48 h</b><span>ahead</span></div>
-      <div><b id="hero-skill">...</b><span>RMSE cut vs best baseline, 6 h</span></div>
+      <div><b id="hero-skill">...</b><span>error cut vs best baseline, 6 h</span></div>
     </div>
-    <nav class="tabs" role="tablist">
-      <button class="tab active" data-tab="live">Live forecast</button>
-      <button class="tab" data-tab="eval">Model evaluation</button>
-      <button class="tab" data-tab="explore">Explore 2025</button>
-      <button class="tab" data-tab="why">Why it matters</button>
-      <button class="tab" data-tab="about">How it works</button>
-    </nav>
   </div>
 </header>
 
-<main class="wrap">
+<!-- ======================= MARQUEE ======================= -->
+<div class="marquee" aria-hidden="true">
+  <div class="track">
+    <span>LIVE FORECASTS &middot; LIGHTGBM &middot; XGBOOST &middot; RANDOM FOREST &middot; LSTM &middot; DELHI &middot; JAIPUR &middot; KOLKATA &middot; CHENNAI &middot; BANGALORE &middot; 1 TO 48 HOURS AHEAD &middot;&nbsp;</span>
+    <span>LIVE FORECASTS &middot; LIGHTGBM &middot; XGBOOST &middot; RANDOM FOREST &middot; LSTM &middot; DELHI &middot; JAIPUR &middot; KOLKATA &middot; CHENNAI &middot; BANGALORE &middot; 1 TO 48 HOURS AHEAD &middot;&nbsp;</span>
+  </div>
+</div>
+
+<!-- ======================= INTRO ======================= -->
+<section class="intro wrap">
+  <p class="eyebrow">About the project</p>
+  <p class="reveal-text" id="reveal-text">SolarCast learns how clouds, humidity and wind change the sunshine reaching the ground, then predicts the next two days for five of India's biggest cities, so grid operators, plant owners and traders can plan around the sun.</p>
+  <div class="steps">
+    <div class="step"><span class="num">01</span><h3>Read the sky</h3><p>Live weather from Open-Meteo: cloud cover, rain, humidity, wind and pressure for each city.</p></div>
+    <div class="step"><span class="num">02</span><h3>Remove the sun's path</h3><p>A clear-sky model handles the daily sun cycle, so the models only learn what clouds and haze do.</p></div>
+    <div class="step"><span class="num">03</span><h3>Predict and compare</h3><p>Seven models forecast 1 to 48 hours ahead and are scored against the standard baselines.</p></div>
+  </div>
+</section>
+
+<!-- ======================= DASHBOARD ======================= -->
+<main class="wrap" id="app">
+  <p class="eyebrow" id="sec-eyebrow">Live forecast</p>
+  <h2 class="sec-title" id="sec-title">The next 48 hours of sunshine.</h2>
   <div class="filters card">
     <label>Model
       <select id="model"></select>
@@ -87,7 +127,7 @@
 
   <!-- EVALUATION -->
   <section id="tab-eval" class="panel">
-    <div class="card downloads">
+    <div class="card downloads" id="downloads">
       <div>
         <h2>Download the analysis</h2>
         <p class="note">For the selected model, city and horizon. The report holds every chart and table on this tab.</p>
@@ -191,13 +231,13 @@
     <div class="card prose">
       <h2>Why forecast sunshine?</h2>
       <p>Solar power now makes up more than half of India's renewable capacity, about 175 GW by October 2026 according to the Ministry of New and Renewable Energy. Unlike a coal plant, a solar plant cannot choose its output: a passing cloud band can cut a plant's production by more than half within minutes, and a monsoon day can deliver a third of the energy of a clear one. The electricity grid has to match supply and demand every moment, so the people running it need to know in advance how much sunshine is coming.</p>
-      <div class="uses">
-        <div><h3>Grid operators</h3><p>Load despatch centres plan the day ahead and every 15 minute block. Good solar forecasts mean fewer expensive backup plants kept running "just in case", and fewer emergency cuts.</p></div>
-        <div><h3>Solar plant owners</h3><p>Plants declare a schedule in 15 minute blocks. Under CERC deviation settlement rules, missing the schedule by more than a tolerance band (around 10% of available capacity for solar) costs money, so forecast accuracy goes straight to revenue.</p></div>
-        <div><h3>Power traders</h3><p>Energy is bought and sold on exchanges in day-ahead and real-time markets. Knowing tomorrow's solar output helps set prices and bids.</p></div>
-        <div><h3>Batteries and storage</h3><p>A forecast tells a battery when to charge from midday sun and when to hold energy for the evening peak.</p></div>
-        <div><h3>Rooftop and farms</h3><p>Rooftop owners, solar pumps and mini-grids can plan when to run heavy loads, irrigation and maintenance.</p></div>
-        <div><h3>Climate goals</h3><p>India aims for 500 GW of non-fossil capacity by 2030. Reliable forecasting is what lets a grid absorb that much variable power safely.</p></div>
+      <div class="uses num-cards">
+        <div><span class="num">01</span><h3>Grid operators</h3><p>Load despatch centres plan the day ahead and every 15 minute block. Good solar forecasts mean fewer expensive backup plants kept running "just in case", and fewer emergency cuts.</p></div>
+        <div><span class="num">02</span><h3>Solar plant owners</h3><p>Plants declare a schedule in 15 minute blocks. Under CERC deviation settlement rules, missing the schedule by more than a tolerance band (around 10% of available capacity for solar) costs money, so forecast accuracy goes straight to revenue.</p></div>
+        <div><span class="num">03</span><h3>Power traders</h3><p>Energy is bought and sold on exchanges in day-ahead and real-time markets. Knowing tomorrow's solar output helps set prices and bids.</p></div>
+        <div><span class="num">04</span><h3>Batteries and storage</h3><p>A forecast tells a battery when to charge from midday sun and when to hold energy for the evening peak.</p></div>
+        <div><span class="num">05</span><h3>Rooftop and farms</h3><p>Rooftop owners, solar pumps and mini-grids can plan when to run heavy loads, irrigation and maintenance.</p></div>
+        <div><span class="num">06</span><h3>Climate goals</h3><p>India aims for 500 GW of non-fossil capacity by 2030. Reliable forecasting is what lets a grid absorb that much variable power safely.</p></div>
       </div>
       <h3>What this project shows</h3>
       <ul>
@@ -263,7 +303,26 @@
     </div>
   </section>
 </main>
-<footer class="wrap foot">4th year project. Data: ERA5 (Copernicus), Open-Meteo, ECMWF IFS open data.</footer>
-<script src="/static/app.js?v=3"></script>
+
+<!-- ======================= CTA ======================= -->
+<section class="cta-band">
+  <div class="wrap cta-inner">
+    <div>
+      <p class="eyebrow light">Take it with you</p>
+      <h2>Ready to see the full analysis?</h2>
+      <p>Download the report with every chart and table, or the raw forecasts as CSV.</p>
+    </div>
+    <a class="btn-hero" href="#" data-go="eval" data-target="downloads">Download the report</a>
+  </div>
+</section>
+<footer class="foot">
+  <div class="wrap foot-inner">
+    <span class="logo-text">Solar<b>Cast</b> India</span>
+    <span>4th year project. Data: ERA5 (Copernicus), Open-Meteo, ECMWF IFS open data.</span>
+    <a href="/docs">API</a>
+  </div>
+</footer>
+<script src="/static/app.js?v=5"></script>
+<script src="/static/fx.js?v=5"></script>
 </body>
 </html>

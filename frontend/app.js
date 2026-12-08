@@ -1,19 +1,19 @@
 // Solar forecasting dashboard. Plain JS + Chart.js, talks to the FastAPI backend.
 const MODEL_COLORS = {
-  lightgbm: "#257de0", xgboost: "#f47230", hist_gb: "#00b894", random_forest: "#f2a600",
-  ridge: "#ee7fac", mlp: "#008a17", lstm: "#6a4ce2",
+  lightgbm: "#1a7f37", xgboost: "#f2a600", hist_gb: "#00a3a3", random_forest: "#e8590c",
+  ridge: "#6a4ce2", mlp: "#d6336c", lstm: "#0f3d24",
 };
 const COLORS = {
   actual: "#191919",
-  selected: "#257de0",
-  climatology: "#f47230",
-  smart_persistence: "#00b894",
-  persistence: "#f2a600",
+  selected: "#1a7f37",
+  climatology: "#f2a600",
+  smart_persistence: "#00a3a3",
+  persistence: "#e8590c",
   oracle_weather: "#6a4ce2",
   ifs: "#6a4ce2",
   clear_sky: "#b5b5b5",
   muted: "#c9c9c9",
-  band: "rgba(37,125,224,0.16)",
+  band: "rgba(26,127,55,0.16)",
 };
 const BASE_LABELS = {
   climatology: "Climatology",
@@ -24,7 +24,7 @@ const BASE_LABELS = {
 const BASELINES = ["climatology", "persistence", "smart_persistence"];
 const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 
-Chart.defaults.font.family = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+Chart.defaults.font.family = 'Inter, system-ui, -apple-system, "Segoe UI", sans-serif';
 Chart.defaults.color = "#666666";
 Chart.defaults.borderColor = "#e7e7e7";
 Chart.defaults.plugins.legend.labels.boxWidth = 14;
@@ -265,7 +265,7 @@ async function loadEval() {
     options: {
       indexAxis: "y",
       plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => `RMSE ${c.raw.toFixed(1)} W/m2` } } },
-      scales: { x: { beginAtZero: true, title: { display: true, text: "RMSE (W/m2). Blue = selected model, dark grey = baselines" } }, y: { grid: { display: false } } },
+      scales: { x: { beginAtZero: true, title: { display: true, text: "RMSE (W/m2). Green = selected model, dark grey = baselines" } }, y: { grid: { display: false } } },
     },
   });
 
@@ -344,7 +344,7 @@ async function loadEval() {
     type: "scatter",
     data: {
       datasets: [
-        { label: label(mk), data: sc, backgroundColor: "rgba(37,125,224,0.35)", borderColor: "rgba(37,125,224,0.35)", pointRadius: 2.5, pointHoverRadius: 5 },
+        { label: label(mk), data: sc, backgroundColor: "rgba(26,127,55,0.35)", borderColor: "rgba(26,127,55,0.35)", pointRadius: 2.5, pointHoverRadius: 5 },
         { label: "Perfect forecast", type: "line", data: [{ x: 0, y: 0 }, { x: top, y: top }], borderColor: "#474747", backgroundColor: "#474747", borderWidth: 1, borderDash: [4, 4], pointRadius: 0 },
       ],
     },
@@ -411,7 +411,7 @@ h1{font-size:22px;margin:0 0 4px} h2{font-size:16px;margin:28px 0 8px} .sub{colo
 figure{margin:18px 0;page-break-inside:avoid}figcaption{font-weight:600;font-size:14px;margin-bottom:6px}img{width:100%;border:1px solid #eee;border-radius:6px}
 table{border-collapse:collapse;width:100%;font-size:12px;font-variant-numeric:tabular-nums}
 th,td{text-align:right;padding:4px 8px;border-bottom:1px solid #e7e7e7}th:first-child,td:first-child{text-align:left}
-tr.sel td{font-weight:600;background:#eef5fd}.pos{color:#006c10}.neg{color:#c0392b}.note{color:#666;font-size:13px}
+tr.sel td{font-weight:600;background:#fff6cc}.pos{color:#006c10}.neg{color:#c0392b}.note{color:#666;font-size:13px}
 </style></head><body>
 <h1>Solar irradiance forecast analysis</h1>
 <p class="sub">Model: <b>${label(state.model)}</b> &middot; Scope: ${scope} &middot; Headline horizon: ${state.horizon} h &middot; Generated ${when} IST</p>
@@ -538,7 +538,25 @@ function setTab(tab) {
   });
   const info = tab === "about" || tab === "why";
   $("city").parentElement.parentElement.style.display = info ? "none" : "";
+  const [eyebrow, title] = SECTION_TITLES[tab];
+  $("sec-eyebrow").textContent = eyebrow;
+  $("sec-title").textContent = title;
   refresh();
+}
+
+const SECTION_TITLES = {
+  live: ["Live forecast", "The next 48 hours of sunshine."],
+  eval: ["Model evaluation", "How good is each model?"],
+  explore: ["Explore 2025", "Every hour of a full year, tested."],
+  why: ["Why it matters", "Sunshine you can plan around."],
+  about: ["How it works", "From sun angle to forecast."],
+};
+
+// Switch tab from the nav and bring the dashboard into view.
+function goTab(tab, target) {
+  setTab(tab);
+  const el = target ? $(target) : $("app");
+  window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY - 80, behavior: "smooth" });
 }
 
 async function init() {
@@ -558,7 +576,8 @@ async function init() {
   $("start").onchange = (e) => { if (e.target.value) { state.start = e.target.value; refresh(); } };
   $("dl-report").onclick = downloadReport;
   $("dl-pdf").onclick = printReport;
-  document.querySelectorAll(".tab").forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
+  document.querySelectorAll(".tab").forEach((b) => (b.onclick = () => goTab(b.dataset.tab)));
+  document.querySelectorAll("[data-go]").forEach((b) => (b.onclick = (e) => { e.preventDefault(); goTab(b.dataset.go, b.dataset.target); }));
   setTab("live");
   api("/api/metrics").then((m) => {
     const r = (x) => m.find((row) => row.model === x && row.horizon === 6).RMSE;
