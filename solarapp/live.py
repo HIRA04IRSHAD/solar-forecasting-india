@@ -1,11 +1,8 @@
 """
-Live forecasts: pull the last few days of hourly weather for a city from Open-Meteo
-(free, no API key), turn it into the same inputs the model was trained on, and run
-the saved LightGBM models for every lead time from 1 to 48 hours.
+Live forecasts: Open-Meteo weather (free, no key) -> same inputs as training ->
+saved models, lead times 1 to 48 h.
 
-Open-Meteo also returns the ECMWF IFS forecast of solar radiation, which we show
-as the numerical weather prediction (NWP) comparison, like the IFS baseline in the
-research setup.
+NWP comparison: ECMWF IFS solar radiation via Open-Meteo.
 """
 from __future__ import annotations
 
@@ -23,16 +20,26 @@ import pandas as pd
 from . import model as M
 from . import zoo as Z
 
+
+# =====================================================================
+# 1. Config
+# =====================================================================
+
 MODEL_DIR = os.path.join(M.RES_DIR, "models")
 OPEN_METEO = "https://api.open-meteo.com/v1/forecast"
 HOURLY = ("shortwave_radiation,cloud_cover,precipitation,temperature_2m,dew_point_2m,"
           "wind_speed_10m,wind_direction_10m,surface_pressure")
-CACHE_SECONDS = 15 * 60
-LEADS = list(range(1, 49))
+CACHE_SECONDS = 15 * 60                        # server-side cache
+LEADS = list(range(1, 49))                     # lead times (h)
 FEATS = M.NOW_FEATURES + M.TARGET_TIME_FEATURES
 
 
+# =====================================================================
+# 2. Helpers
+# =====================================================================
+
 def request_params(lat: float, lon: float, ifs: bool = False) -> dict:
+    """Open-Meteo query: past 4 days + 3 day forecast, or IFS radiation only."""
     p = dict(latitude=lat, longitude=lon, timezone="GMT", wind_speed_unit="ms")
     if ifs:
         return dict(p, hourly="shortwave_radiation", forecast_days=3, models="ecmwf_ifs025")
@@ -40,12 +47,20 @@ def request_params(lat: float, lon: float, ifs: bool = False) -> dict:
 
 
 def model_horizon(lead: int) -> int:
-    """Each lead time uses the model trained for the nearest horizon at or above it."""
+    """Lead time -> trained horizon (next one up)."""
     return next(h for h in M.HORIZONS if h >= lead)
 
 
+# =====================================================================
+# 3. Live forecaster
+# =====================================================================
+
 class LiveForecaster:
+    """Loads saved models, builds live inputs, runs every model."""
+
+    # ------------------------------------------------------------ models
     def __init__(self) -> None:
+        # Model cache, climatology table, error quantiles, result cache
         self._models: dict[tuple[str, int], object] = {}
         with open(os.path.join(M.RES_DIR, "climatology.json")) as f:
             self.clim = json.load(f)
@@ -54,41 +69,46 @@ class LiveForecaster:
         self._cache: dict[str, tuple[float, dict]] = {}
 
     def model(self, name: str, h: int):
-        """Load a saved model the first time it is needed, then keep it in memory."""
+        """Lazy model load + keep in memory."""
         key = (name, h)
         if key not in self._models:
             path = lambda f: os.path.join(MODEL_DIR, f)
+            # LightGBM point + quantile models
             if name in ("lightgbm", "q10", "q90"):
                 kind = "point" if name == "lightgbm" else name
                 self._models[key] = lgb.Booster(model_file=path(f"h{h}_{kind}.txt"))
+            # XGBoost
             elif name == "xgboost":
                 m = xgb.XGBRegressor(n_jobs=1)
                 m.load_model(path(f"h{h}_xgboost.json"))
                 self._models[key] = m
+            # Others: joblib
             else:
                 m = joblib.load(path(f"h{h}_{name}.joblib"))
                 if hasattr(m, "n_jobs"):
-                    m.n_jobs = 1          # a 48-row prediction is faster without threads
+                    m.n_jobs = 1          # single thread: faster for 48 rows
                 self._models[key] = m
         return self._models[key]
 
     def load_all(self) -> None:
+        """Preload every model."""
         for h in M.HORIZONS:
             for name in Z.SERVABLE + ["q10", "q90"]:
                 self.model(name, h)
 
     def predict_kc(self, name: str, h: int, X: pd.DataFrame) -> np.ndarray:
+        """Predict clear-sky index, clipped."""
         return np.clip(self.model(name, h).predict(X), 0, 1.5)
 
     # ------------------------------------------------------------ data
     def fetch(self, city: str) -> tuple[dict, dict | None]:
-        """Server-side fetch of the raw Open-Meteo JSON (fallback when the browser can't)."""
+        """Server-side Open-Meteo fetch (fallback)."""
         lat, lon = M.CITIES[city]
         with httpx.Client(timeout=20) as c:
             r = c.get(OPEN_METEO, params=request_params(lat, lon))
             r.raise_for_status()
             ifs = None
-            try:
+            try:                                   # IFS optional
                 r2 = c.get(OPEN_METEO, params=request_params(lat, lon, ifs=True))
                 r2.raise_for_status()
                 ifs = r2.json()["hourly"]
@@ -98,9 +118,10 @@ class LiveForecaster:
 
     @staticmethod
     def to_frame(h: dict, ifs_h: dict | None) -> tuple[pd.DataFrame, pd.Series | None]:
-        """Open-Meteo hourly JSON -> DataFrame with the same columns as the ERA5 CSVs."""
+        """Open-Meteo JSON -> ERA5-style columns (unit conversion)."""
         t = pd.to_datetime(h["time"])
         col = lambda k: np.array([np.nan if v is None else v for v in h[k]], dtype=float)
+        # Wind: speed + direction -> u, v
         ws = col("wind_speed_10m")
         wd = np.deg2rad(col("wind_direction_10m"))
         raw = pd.DataFrame({
@@ -114,6 +135,7 @@ class LiveForecaster:
             "wind_v_ms": -ws * np.cos(wd),
             "surface_pressure_Pa": col("surface_pressure") * 100,
         }, index=t)
+        # IFS radiation series
         ifs = None
         if ifs_h and ifs_h.get("time"):
             ifs = pd.Series([np.nan if v is None else v for v in ifs_h["shortwave_radiation"]],
@@ -122,24 +144,25 @@ class LiveForecaster:
 
     # ------------------------------------------------------------ forecast
     def forecast(self, city: str, hourly: dict | None = None, ifs_hourly: dict | None = None) -> dict:
-        """Forecast from raw Open-Meteo JSON sent by the browser, or fetched here if not given."""
+        """48 h forecast, all models. Input: browser JSON or server fetch."""
+        # Step 1: weather data (cache or fetch)
         if hourly is None:
             hit = self._cache.get(city)
             if hit and time.time() - hit[0] < CACHE_SECONDS:
                 return hit[1]
             hourly, ifs_hourly = self.fetch(city)
+
+        # Step 2: issue time + hide future values
         raw, ifs = self.to_frame(hourly, ifs_hourly)
         now = pd.Timestamp.now("UTC").tz_localize(None).floor("h")
         issue = min(now, raw.index.max() - pd.Timedelta(hours=49))
-        # everything after the issue time is unknown to our model: blank it out
         raw.loc[raw.index > issue] = np.nan
         d = M.prepare_city(raw, city)
         d.loc[d.index > issue, ["ghi", "kc", "cloud", "precip_mm", "temp_c", "dewdep", "rh",
                                 "wind_u", "wind_v", "wind", "pres_hpa"]] = np.nan
 
-        # one feature row per lead time (1 to 48 h), all made at the issue time
-        # inputs known now are the same for every lead time: compute them once, then add
-        # the target-time quantities (sun position, calendar, same hour yesterday) per lead
+        # Step 3: features, one row per lead time
+        # Now features: once. Target-time features: per lead
         base = M.make_features(d, 1, require_target=False).loc[issue]
         frames = []
         for lead in LEADS:
@@ -160,6 +183,7 @@ class LiveForecaster:
             row["kc_clim"] = table[tgt.dayofyear - 1] if table else np.nan
             row["lead"], row["model_horizon"] = lead, model_horizon(lead)
             frames.append(row)
+        # Step 4: feature table, numeric types
         F = pd.DataFrame(frames).reset_index(drop=True)
         for c in FEATS + ["cs_tgt", "kc_clim", "kc_last", "ghi_same_hour_prev"]:
             F[c] = pd.to_numeric(F[c])
@@ -167,8 +191,9 @@ class LiveForecaster:
         F["model_horizon"] = F["model_horizon"].astype(int)
         cs = F["cs_tgt"].values
         day = cs >= M.CS_MIN
-        night_kc = F["kc_clim"].fillna(0.7).values        # model not trained at night/twilight
+        night_kc = F["kc_clim"].fillna(0.7).values        # night/twilight: climatology
 
+        # Step 5: predictions + 10 to 90% band, every model
         preds = {}
         for name in Z.SERVABLE:
             kc = night_kc.copy()
@@ -176,16 +201,17 @@ class LiveForecaster:
             for hm, idx in F[day].groupby("model_horizon").groups.items():
                 X = F.loc[idx, FEATS]
                 kc[idx] = self.predict_kc(name, hm, X)
-                if name == "lightgbm":
+                if name == "lightgbm":                    # band: quantile models
                     q = np.sort(np.vstack([self.predict_kc("q10", hm, X),
                                            self.predict_kc("q90", hm, X)]), axis=0)
                     lo[idx], hi[idx] = q[0], q[1]
-                else:  # band from this model's out-of-sample errors at that horizon
+                else:                                     # band: out-of-sample errors
                     r10, r90 = self.resid_q[name][str(hm)]
                     lo[idx] = np.clip(kc[idx] + r10, 0, 1.5)
                     hi[idx] = np.clip(kc[idx] + r90, 0, 1.5)
             preds[name] = (kc * cs, lo * cs, hi * cs)
 
+        # Step 6: JSON response (forecast, last 48 h observed, now, daily energy)
         rnd = lambda v: round(float(v), 1) if v is not None and np.isfinite(v) else None
         rows = []
         for i, f in F.iterrows():

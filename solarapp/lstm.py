@@ -1,8 +1,7 @@
 """
-LSTM model (PyTorch). It reads the last 24 hours of weather as a sequence, plus the
-known target-time quantities, and predicts the clear-sky index at the target hour.
+LSTM model (PyTorch): last 24 h weather sequence + target-time inputs -> clear-sky index.
 
-Used only in offline evaluation (train.py): PyTorch is too large for the free web server.
+Offline evaluation only (PyTorch too large for free server).
 """
 from __future__ import annotations
 
@@ -13,13 +12,22 @@ from torch import nn
 
 from . import model as M
 
-SEQ_LEN = 24
-STATIC = ["cs_tgt", "cosz_tgt", "hour_sin", "hour_cos", "doy_sin", "doy_cos",
-          "kc_same_hour_prev", "kc_clim"]
 
+# =====================================================================
+# 1. Config
+# =====================================================================
+
+SEQ_LEN = 24                                   # hours of history
+STATIC = ["cs_tgt", "cosz_tgt", "hour_sin", "hour_cos", "doy_sin", "doy_cos",
+          "kc_same_hour_prev", "kc_clim"]      # target-time inputs
+
+
+# =====================================================================
+# 2. Sequence inputs
+# =====================================================================
 
 def city_sequences(cities: dict[str, pd.DataFrame]) -> dict[str, tuple[pd.DatetimeIndex, np.ndarray]]:
-    """Per city: hourly matrix of the inputs the LSTM reads at each past hour."""
+    """Per city: hourly input matrix (rough scaling)."""
     out = {}
     for name, d in cities.items():
         f = pd.DataFrame({
@@ -39,6 +47,7 @@ def city_sequences(cities: dict[str, pd.DataFrame]) -> dict[str, tuple[pd.Dateti
 
 
 def gather(rows: pd.DataFrame, seqs) -> np.ndarray:
+    """Windows: last 24 h before each issue time -> (rows, 24, inputs)."""
     X = np.zeros((len(rows), SEQ_LEN, next(iter(seqs.values()))[1].shape[1]), np.float32)
     for city, idx in rows.groupby("city").indices.items():
         times, F = seqs[city]
@@ -48,19 +57,8 @@ def gather(rows: pd.DataFrame, seqs) -> np.ndarray:
     return X
 
 
-class Net(nn.Module):
-    def __init__(self, n_seq: int, n_static: int, hidden: int = 32):
-        super().__init__()
-        self.lstm = nn.LSTM(n_seq, hidden, batch_first=True)
-        self.head = nn.Sequential(nn.Linear(hidden + n_static, 64), nn.ReLU(),
-                                  nn.Linear(64, 1))
-
-    def forward(self, seq, static):
-        _, (h, _) = self.lstm(seq)
-        return self.head(torch.cat([h[-1], static], dim=1)).squeeze(1)
-
-
 def _static(rows: pd.DataFrame) -> np.ndarray:
+    """Static inputs: target-time features + one-hot city."""
     s = rows[STATIC].copy()
     s["cs_tgt"] = s["cs_tgt"] / 1000
     s = s.fillna(s.median(numeric_only=True)).fillna(0).values.astype(np.float32)
@@ -68,22 +66,54 @@ def _static(rows: pd.DataFrame) -> np.ndarray:
     return np.hstack([s, city])
 
 
+# =====================================================================
+# 3. Network
+# =====================================================================
+
+class Net(nn.Module):
+    """LSTM (32) + dense head (64) -> kc."""
+
+    def __init__(self, n_seq: int, n_static: int, hidden: int = 32):
+        super().__init__()
+        self.lstm = nn.LSTM(n_seq, hidden, batch_first=True)
+        self.head = nn.Sequential(nn.Linear(hidden + n_static, 64), nn.ReLU(),
+                                  nn.Linear(64, 1))
+
+    def forward(self, seq, static):
+        _, (h, _) = self.lstm(seq)                     # last hidden state
+        return self.head(torch.cat([h[-1], static], dim=1)).squeeze(1)
+
+
+# =====================================================================
+# 4. Train + predict
+# =====================================================================
+
 def fit_predict(train: pd.DataFrame, test: pd.DataFrame, seqs, epochs: int = 8,
                 seed: int = 0) -> np.ndarray:
+    """Train LSTM, predict test GHI."""
+    # Seed
     torch.manual_seed(seed)
     np.random.seed(seed)
+
+    # Inputs + standardisation (train stats)
     Xs_tr, Xs_te = gather(train, seqs), gather(test, seqs)
     St_tr, St_te = _static(train), _static(test)
     mu, sd = Xs_tr.reshape(-1, Xs_tr.shape[2]).mean(0), Xs_tr.reshape(-1, Xs_tr.shape[2]).std(0) + 1e-6
     Xs_tr, Xs_te = (Xs_tr - mu) / sd, (Xs_te - mu) / sd
+
+    # Target + weights (clear-sky^2)
     y = train["kc_tgt"].values.astype(np.float32)
     w = (train["cs_tgt"].values ** 2).astype(np.float32)
     w = w / w.mean()
+
+    # Model + optimiser
     net = Net(Xs_tr.shape[2], St_tr.shape[1])
     opt = torch.optim.Adam(net.parameters(), lr=2e-3)
     t = lambda a: torch.from_numpy(a)
     Xs, St, Y, W = t(Xs_tr), t(St_tr), t(y), t(w)
     n = len(Y)
+
+    # Training loop: mini-batch 256, weighted MSE
     net.train()
     for _ in range(epochs):
         perm = torch.randperm(n)
@@ -93,6 +123,8 @@ def fit_predict(train: pd.DataFrame, test: pd.DataFrame, seqs, epochs: int = 8,
             opt.zero_grad()
             loss.backward()
             opt.step()
+
+    # Prediction: kc -> GHI
     net.eval()
     with torch.no_grad():
         kc = net(t(Xs_te), t(St_te)).numpy()
