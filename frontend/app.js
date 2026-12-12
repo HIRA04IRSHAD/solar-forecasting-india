@@ -46,7 +46,14 @@ Chart.register({
 });
 
 const $ = (id) => document.getElementById(id);
-const state = { tab: "live", model: "lightgbm", city: "Delhi", horizon: 24, start: "2025-06-01" };
+const state = { tab: "live", model: "lightgbm", city: "Delhi", horizon: 24, start: "2025-06-01", unit: "wm2" };
+// Scaling: errors in W/m2 or as % of the average daytime GHI (nRMSE); skill always as % lower error
+const pctMode = () => state.unit === "pct";
+const errKey = () => (pctMode() ? "nRMSE_pct" : "RMSE");
+const errUnit = () => (pctMode() ? "% of average GHI" : "W/m2");
+const errAxis = (what = "RMSE") => `${what} (${errUnit()})`;
+const errTip = (c) => `${c.dataset.label}: ${c.raw == null ? "n/a" : c.raw.toFixed(1)} ${pctMode() ? "%" : "W/m2"}`;
+const pctBetter = (s) => (s == null ? "" : `${s >= 0 ? "" : "-"}${Math.abs(Math.round(s * 100))}%`);
 const charts = {};
 let meta = null;
 
@@ -64,7 +71,75 @@ async function api(path) {
 function draw(id, config) {
   if (charts[id]) charts[id].destroy();
   charts[id] = new Chart($(id), config);
+  dataTools(id);
   return charts[id];
+}
+
+// ------------------------------------------------------------- numbers + CSV under every chart
+// Builds a table and a CSV straight from the chart's own data, so every graph can be read as numbers.
+const CSV_NAMES = { "10%": "10% (low end)", "10 to 90% band": "90% (high end)" };
+const colName = (ds) => CSV_NAMES[ds.label] || ds.label;
+
+function chartRows(ch) {
+  const ds = ch.data.datasets;
+  const pts = (d) => d.data.length && d.data[0] !== null && typeof d.data[0] === "object";
+  if (ds.some(pts)) {                                   // scatter: one row per point
+    const head = ["Series", "x", "y"];
+    const rows = [];
+    ds.forEach((d) => d.data.forEach((p) => p && rows.push([colName(d), p.x, p.y])));
+    const xt = ch.options.scales?.x?.title?.text, yt = ch.options.scales?.y?.title?.text;
+    if (xt) head[1] = xt;
+    if (yt) head[2] = yt;
+    return { head, rows };
+  }
+  const head = ["", ...ds.map(colName)];
+  const rows = ch.data.labels.map((l, i) => [l, ...ds.map((d) => d.data[i])]);
+  return { head, rows };
+}
+
+const cellTxt = (v) => (v == null || (typeof v === "number" && !isFinite(v)) ? "" :
+  typeof v === "number" ? (Number.isInteger(v) ? String(v) : Math.abs(v) < 2 ? v.toFixed(3) : v.toFixed(1)) : String(v));
+
+function chartCsv(id) {
+  const { head, rows } = chartRows(charts[id]);
+  const q = (v) => { const t = String(v ?? ""); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+  const csv = [head, ...rows.map((r) => r.map(cellTxt))].map((r) => r.map(q).join(",")).join("\n");
+  const title = $(id).closest(".card")?.querySelector("h2")?.textContent.trim() || id;
+  const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+  const name = `${slug}${slug.includes(state.city.toLowerCase()) ? "" : `_${state.city.toLowerCase()}`}${state.tab === "eval" || state.tab === "external" ? `_${state.unit}` : ""}.csv`;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+  a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+function renderChartTable(id) {
+  const box = $(`${id}-tbl`);
+  if (!box || box.hidden) return;
+  const { head, rows } = chartRows(charts[id]);
+  const MAX = 300;
+  box.innerHTML = `<table><thead><tr>${head.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>` +
+    rows.slice(0, MAX).map((r) => `<tr>${r.map((v) => `<td>${cellTxt(v)}</td>`).join("")}</tr>`).join("") +
+    "</tbody></table>" + (rows.length > MAX ? `<p class="note">First ${MAX} of ${rows.length} rows shown. Download CSV for all of them.</p>` : "");
+}
+
+function dataTools(id) {
+  const box = $(id).closest(".chart-box");
+  if (!box) return;
+  if (!$(`${id}-tools`)) {
+    const bar = document.createElement("div");
+    bar.className = "data-tools"; bar.id = `${id}-tools`;
+    bar.innerHTML = `<button class="btn small" type="button">Show numbers</button>` +
+                    `<button class="btn small" type="button">Download CSV</button>`;
+    const tbl = document.createElement("div");
+    tbl.className = "table-scroll chart-table"; tbl.id = `${id}-tbl`; tbl.hidden = true;
+    box.after(bar, tbl);
+    const [show, dl] = bar.querySelectorAll("button");
+    show.onclick = () => { tbl.hidden = !tbl.hidden; show.textContent = tbl.hidden ? "Show numbers" : "Hide numbers"; renderChartTable(id); };
+    dl.onclick = () => chartCsv(id);
+  }
+  renderChartTable(id);                                  // keep an open table in step with the chart
 }
 
 const line = (lbl, data, color, extra = {}) =>
@@ -96,6 +171,7 @@ function shortTime(s) {
 
 function fillNames() {
   document.querySelectorAll(".model-name").forEach((e) => (e.textContent = label(state.tab === "live" ? liveModel() : state.model)));
+  document.querySelectorAll(".err-unit").forEach((e) => (e.textContent = errUnit()));
   document.querySelectorAll(".h-name").forEach((e) => (e.textContent = `${state.horizon} h ahead`));
   document.querySelectorAll(".scope").forEach((e) => (e.textContent = `(${state.city === "all" ? "all 5 cities" : state.city})`));
   const note = $("model-note");
@@ -256,27 +332,27 @@ async function loadEval() {
   const skillBest = 1 - rm / get(m, bestBase, hz, "RMSE");
   const ranked = ML.slice().sort((a, b) => get(m, a, hz, "RMSE") - get(m, b, hz, "RMSE"));
   $("eval-tiles").innerHTML = [
-    ["RMSE", `${rm.toFixed(1)} <small>W/m2</small>`],
-    ["Skill vs best baseline", `${skillBest.toFixed(2)} <small>vs ${BASE_LABELS[bestBase].toLowerCase()}</small>`],
+    ["RMSE", pctMode() ? `${get(m, mk, hz, "nRMSE_pct").toFixed(1)} <small>% of average GHI</small>` : `${rm.toFixed(1)} <small>W/m2</small>`],
+    ["Lower error than best baseline", `${pctBetter(skillBest)} <small>vs ${BASE_LABELS[bestBase].toLowerCase()}</small>`],
     ["R2", get(m, mk, hz, "R2").toFixed(3)],
     ["Rank among the models", `${ranked.indexOf(mk) + 1} <small>of ${ML.length}</small>`],
   ].map(([k, v]) => `<div class="tile"><div class="tile-label">${k}, ${hz} h</div><div class="tile-value">${v}</div></div>`).join("");
 
   // all models compared at the chosen horizon
-  const cmp = [...ML, ...BASELINES].map((x) => ({ x, v: get(m, x, hz, "RMSE") })).sort((a, b) => a.v - b.v);
+  const cmp = [...ML, ...BASELINES].map((x) => ({ x, v: get(m, x, hz, errKey()) })).sort((a, b) => a.v - b.v);
   draw("c-compare", {
     type: "bar",
     data: {
       labels: cmp.map((c) => label(c.x)),
       datasets: [{
-        label: "RMSE", data: cmp.map((c) => c.v), borderRadius: 4, borderSkipped: "start",
+        label: errAxis(), data: cmp.map((c) => c.v), borderRadius: 4, borderSkipped: "start",
         backgroundColor: cmp.map((c) => (c.x === mk ? COLORS.selected : BASELINES.includes(c.x) ? "#9c9c9c" : COLORS.muted)),
       }],
     },
     options: {
       indexAxis: "y",
-      plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => `RMSE ${c.raw.toFixed(1)} W/m2` } } },
-      scales: { x: { beginAtZero: true, title: { display: true, text: "RMSE (W/m2). Green = selected model, dark grey = baselines" } }, y: { grid: { display: false } } },
+      plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => `RMSE ${c.raw.toFixed(1)} ${pctMode() ? "%" : "W/m2"}` } } },
+      scales: { x: { beginAtZero: true, title: { display: true, text: `${errAxis()}. Green = selected model, dark grey = baselines` } }, y: { grid: { display: false } } },
     },
   });
 
@@ -285,15 +361,15 @@ async function loadEval() {
     data: {
       labels: H.map((h) => `${h} h`),
       datasets: [
-        line(label(mk), by(m, mk, "RMSE"), COLORS.selected, { pointRadius: 4, borderWidth: 3, tension: 0 }),
-        ...BASELINES.map((b) => line(BASE_LABELS[b], by(m, b, "RMSE"), COLORS[b], { pointRadius: 4, tension: 0 })),
-        line(BASE_LABELS.oracle_weather, by(m, "oracle_weather", "RMSE"), COLORS.oracle_weather, { pointRadius: 4, borderDash: [6, 4], tension: 0 }),
+        line(label(mk), by(m, mk, errKey()), COLORS.selected, { pointRadius: 4, borderWidth: 3, tension: 0 }),
+        ...BASELINES.map((b) => line(BASE_LABELS[b], by(m, b, errKey()), COLORS[b], { pointRadius: 4, tension: 0 })),
+        line(BASE_LABELS.oracle_weather, by(m, "oracle_weather", errKey()), COLORS.oracle_weather, { pointRadius: 4, borderDash: [6, 4], tension: 0 }),
       ],
     },
     options: {
       interaction: hoverOpts,
-      plugins: { tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${c.raw.toFixed(1)} W/m2` } } },
-      scales: { y: { beginAtZero: true, title: { display: true, text: "RMSE (W/m2)" } }, x: { grid: { display: false } } },
+      plugins: { tooltip: { callbacks: { label: errTip } } },
+      scales: { y: { beginAtZero: true, title: { display: true, text: errAxis() } }, x: { grid: { display: false } } },
     },
   });
 
@@ -302,32 +378,33 @@ async function loadEval() {
     data: {
       labels,
       datasets: BASELINES.map((b) => ({
-        label: `vs ${BASE_LABELS[b]}`, data: getter(b), backgroundColor: COLORS[b],
+        label: `vs ${BASE_LABELS[b]}`, data: getter(b).map((v) => (v == null ? null : v * 100)), backgroundColor: COLORS[b],
         borderRadius: 4, borderSkipped: "start", categoryPercentage: 0.75, barPercentage: 0.9,
       })),
     },
     options: {
       interaction: hoverOpts,
-      plugins: { tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${c.raw.toFixed(2)}` } } },
-      scales: { y: { title: { display: true, text: "Skill score" } }, x: { grid: { display: false } } },
+      plugins: { tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${c.raw.toFixed(0)}% ${c.raw >= 0 ? "lower" : "higher"} error` } } },
+      scales: { y: { title: { display: true, text: "% lower error than baseline (skill x 100)" } }, x: { grid: { display: false } } },
     },
   });
   draw("c-skill", skillBars(H.map((h) => `${h} h`), (b) => by(m, mk, `skill_vs_${b}`)));
   draw("c-city", skillBars(cities, (b) => byCity.map((rows) => get(rows, mk, hz, `skill_vs_${b}`))));
 
+  const scl = (r, k) => (pctMode() && r.ghi_mean ? (100 * r[k]) / r.ghi_mean : r[k]);
   const breakdown = (id, rows, key, fmt, axis) => draw(id, {
     type: "line",
     data: {
       labels: rows.map((r) => fmt(r[key])),
       datasets: [
-        line(label(mk), rows.map((r) => r[mk]), COLORS.selected, { pointRadius: 3, borderWidth: 2.5, tension: 0.2 }),
-        ...BASELINES.map((b) => line(BASE_LABELS[b], rows.map((r) => r[b]), COLORS[b], { pointRadius: 3, borderWidth: 1.5, tension: 0.2 })),
+        line(label(mk), rows.map((r) => scl(r, mk)), COLORS.selected, { pointRadius: 3, borderWidth: 2.5, tension: 0.2 }),
+        ...BASELINES.map((b) => line(BASE_LABELS[b], rows.map((r) => scl(r, b)), COLORS[b], { pointRadius: 3, borderWidth: 1.5, tension: 0.2 })),
       ],
     },
     options: {
       interaction: hoverOpts,
-      plugins: { tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${c.raw.toFixed(1)} W/m2` } } },
-      scales: { y: { beginAtZero: true, title: { display: true, text: "RMSE (W/m2)" } }, x: { grid: { display: false }, title: { display: !!axis, text: axis } } },
+      plugins: { tooltip: { callbacks: { label: errTip } } },
+      scales: { y: { beginAtZero: true, title: { display: true, text: errAxis() } }, x: { grid: { display: false }, title: { display: !!axis, text: axis } } },
     },
   });
   breakdown("c-month", byMonth, "month", (v) => MONTHS[v - 1]);
@@ -386,8 +463,8 @@ async function loadEval() {
     `<thead><tr><th>Model</th>${H.map((h) => `<th>${h} h</th>`).join("")}</tr></thead><tbody>` +
     all.map((x) => `<tr class="${x === mk ? "sel" : ""}"><td>${label(x)}</td>` +
       H.map((h) => {
-        const v = get(m, x, h, "RMSE");
-        const best = Math.min(...ML.map((y) => get(m, y, h, "RMSE")));
+        const v = get(m, x, h, errKey());
+        const best = Math.min(...ML.map((y) => get(m, y, h, errKey())));
         return `<td>${v === best ? `<b>${fmt(v)}</b>` : fmt(v)}</td>`;
       }).join("") + "</tr>").join("") + "</tbody>";
 
@@ -539,7 +616,7 @@ async function loadExternal() {
   const { meta: em, rows } = await api(`/api/external?${qs({ city })}`);
   const H = meta.horizons;
   const L = (k) => em.labels[k] || k;
-  const get = (k, h, key = "RMSE") => rows.find((r) => r.model === k && r.horizon === h)?.[key];
+  const get = (k, h, key = errKey()) => rows.find((r) => r.model === k && r.horizon === h)?.[key];
   const has = (k) => rows.some((r) => r.model === k);
   const best = has("hybrid_all") ? "hybrid_all" : "hybrid_ifs";
 
@@ -551,12 +628,13 @@ async function loadExternal() {
     `Our extra: one forecast every hour for 1, 6, 12, 24 and 48 h ahead.`;
 
   const hz = state.horizon;
-  const sk = (k, h) => 1 - get(k, h) / get("nwp_ifs", h);
+  const sk = (k, h) => 1 - get(k, h, "RMSE") / get("nwp_ifs", h, "RMSE");
+  const u = pctMode() ? "%" : "W/m2";
   $("ext-tiles").innerHTML = [
-    ["Best hybrid RMSE", `${get(best, hz).toFixed(1)} <small>W/m2</small>`],
-    ["Raw ECMWF IFS RMSE", `${get("nwp_ifs", hz).toFixed(1)} <small>W/m2</small>`],
-    ["Hybrid skill vs IFS", `${sk(best, hz).toFixed(2)}`],
-    ["Same input: ours vs pvlib", `${get("ml_ifs_cloud", hz).toFixed(0)} <small>vs ${get("pvlib_ifs_cloud", hz).toFixed(0)} W/m2</small>`],
+    ["Best hybrid RMSE", `${get(best, hz).toFixed(1)} <small>${u}</small>`],
+    ["Raw ECMWF IFS RMSE", `${get("nwp_ifs", hz).toFixed(1)} <small>${u}</small>`],
+    ["Hybrid vs IFS", `${pctBetter(sk(best, hz))} <small>lower error</small>`],
+    ["Same input: ours vs pvlib", `${get("ml_ifs_cloud", hz).toFixed(0)} <small>vs ${get("pvlib_ifs_cloud", hz).toFixed(0)} ${u}</small>`],
   ].map(([k, v]) => `<div class="tile"><div class="tile-label">${k}, ${hz} h</div><div class="tile-value">${v}</div></div>`).join("");
 
   const headKeys = ["nwp_ifs", "nwp_icon", "nwp_gfs", "climatology", "lightgbm", "hybrid_ifs", "hybrid_all"].filter(has);
@@ -568,8 +646,8 @@ async function loadExternal() {
         borderWidth: k.startsWith("hybrid") ? 3 : 2, borderDash: k.startsWith("nwp_") ? [6, 4] : [], pointRadius: 3,
       })),
     },
-    options: { interaction: hoverOpts, plugins: { tooltip: { callbacks: { label: wm2 } } },
-      scales: { y: { title: { display: true, text: "RMSE (W/m2)" } } } },
+    options: { interaction: hoverOpts, plugins: { tooltip: { callbacks: { label: errTip } } },
+      scales: { y: { beginAtZero: true, title: { display: true, text: errAxis() } } } },
   });
 
   const sameKeys = ["pvlib_true_cloud", "ml_true_cloud", "pvlib_ifs_cloud", "ml_ifs_cloud"].filter(has);
@@ -577,16 +655,16 @@ async function loadExternal() {
     type: "bar",
     data: { labels: H.map((h) => `${h} h`),
       datasets: sameKeys.map((k) => ({ label: L(k), data: H.map((h) => get(k, h)), backgroundColor: EXT_COLORS[k], borderRadius: 4 })) },
-    options: { plugins: { tooltip: { callbacks: { label: wm2 } } }, scales: { y: { title: { display: true, text: "RMSE (W/m2)" } } } },
+    options: { plugins: { tooltip: { callbacks: { label: errTip } } }, scales: { y: { beginAtZero: true, title: { display: true, text: errAxis() } } } },
   });
 
   const skillKeys = ["lightgbm", "nwp_icon", "ml_ifs_cloud", "hybrid_ifs", "hybrid_all"].filter(has);
   draw("c-ext-skill", {
     type: "bar",
     data: { labels: H.map((h) => `${h} h`),
-      datasets: skillKeys.map((k) => ({ label: L(k), data: H.map((h) => sk(k, h)), backgroundColor: EXT_COLORS[k], borderRadius: 4 })) },
-    options: { plugins: { tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${c.raw.toFixed(2)}` } } },
-      scales: { y: { title: { display: true, text: "Skill vs IFS" } } } },
+      datasets: skillKeys.map((k) => ({ label: L(k), data: H.map((h) => sk(k, h) * 100), backgroundColor: EXT_COLORS[k], borderRadius: 4 })) },
+    options: { plugins: { tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${Math.abs(c.raw).toFixed(0)}% ${c.raw >= 0 ? "lower" : "higher"} error than IFS` } } },
+      scales: { y: { title: { display: true, text: "% lower error than ECMWF IFS" } } } },
   });
 
   const fmt = (v, d = 1) => (v == null ? "" : v.toFixed(d));
@@ -598,7 +676,7 @@ async function loadExternal() {
       const v = get(k, h), s = sk(k, h);
       const lo = Math.min(...order.filter((x) => !x.includes("true_cloud")).map((x) => get(x, h)));
       const cell = v === lo ? `<b>${fmt(v)}</b>` : fmt(v);
-      return `<td>${cell} <span class="${s >= 0 ? "pos" : "neg"}">(${s >= 0 ? "+" : ""}${s.toFixed(2)})</span></td>`;
+      return `<td>${cell} <span class="${s >= 0 ? "pos" : "neg"}">(${s >= 0 ? "" : "-"}${Math.abs(Math.round(s * 100))}%)</span></td>`;
     }).join("") + "</tr>").join("") + "</tbody>";
   $("dl-external").href = `/api/download/external.csv?${qs({ city })}`;
 }
@@ -663,6 +741,7 @@ async function init() {
   $("model").onchange = (e) => { state.model = e.target.value; refresh(); };
   $("city").onchange = (e) => { state.city = e.target.value; refresh(); };
   $("horizon").onchange = (e) => { state.horizon = +e.target.value; refresh(); };
+  $("unit").onchange = (e) => { state.unit = e.target.value; refresh(); };
   $("start").onchange = (e) => { if (e.target.value) { state.start = e.target.value; refresh(); } };
   $("dl-report").onclick = downloadReport;
   $("dl-pdf").onclick = printReport;

@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/style.css?v=7">
+  <link rel="stylesheet" href="/static/style.css?v=10">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 48 48%22%3E%3Ccircle cx=%2224%22 cy=%2224%22 r=%2212%22 fill=%22%23f5c400%22/%3E%3C/svg%3E">
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
@@ -88,6 +88,12 @@
     <label>City
       <select id="city"></select>
     </label>
+    <label class="only-eval">Errors in
+      <select id="unit">
+        <option value="wm2">W/m2 (raw)</option>
+        <option value="pct">% of average sunshine</option>
+      </select>
+    </label>
     <label class="only-eval only-explore">Horizon
       <select id="horizon"></select>
     </label>
@@ -158,12 +164,12 @@
     </div>
     <div class="grid2">
       <div class="card">
-        <h2>Skill of <span class="model-name"></span></h2>
+        <h2>How much better: <span class="model-name"></span> vs baselines</h2>
         <p class="note">Skill = 1 minus RMSE(model) / RMSE(baseline). Above 0 means the model is better.</p>
         <div class="chart-box"><canvas id="c-skill"></canvas></div>
       </div>
       <div class="card">
-        <h2>Skill by city at <span class="h-name"></span></h2>
+        <h2>How much better, by city, at <span class="h-name"></span></h2>
         <p class="note">Skill of the selected model against each baseline, city by city.</p>
         <div class="chart-box"><canvas id="c-city"></canvas></div>
       </div>
@@ -198,7 +204,7 @@
       <div class="table-scroll"><table id="tbl-metrics"></table></div>
     </div>
     <div class="card">
-      <h2>RMSE of every model (W/m2)</h2>
+      <h2>RMSE of every model (<span class="err-unit">W/m2</span>)</h2>
       <div class="table-scroll"><table id="tbl-compare"></table></div>
     </div>
   </section>
@@ -215,7 +221,7 @@
         <h2>Head to head with ECMWF IFS, by horizon <span class="muted scope"></span></h2>
         <a class="btn" id="dl-external">External comparison CSV</a>
       </div>
-      <p class="note">RMSE in W/m2, lower is better. The weather centres issue a few runs a day; every forecast here uses only a run that was already published when our forecast is made.</p>
+      <p class="note">RMSE in <span class="err-unit">W/m2</span>, lower is better. Switch "Errors in" to % of average sunshine to compare on a common scale. The weather centres issue a few runs a day; every forecast here uses only a run that was already published when our forecast is made.</p>
       <div class="chart-box tall"><canvas id="c-ext"></canvas></div>
     </div>
     <div class="grid2">
@@ -225,13 +231,13 @@
         <div class="chart-box"><canvas id="c-same"></canvas></div>
       </div>
       <div class="card">
-        <h2>Skill vs raw ECMWF IFS</h2>
-        <p class="note">1 minus RMSE(model) / RMSE(IFS). Above zero beats IFS.</p>
+        <h2>How much better than raw ECMWF IFS</h2>
+        <p class="note">% lower error than IFS (skill x 100). Above zero beats IFS, below zero loses to it.</p>
         <div class="chart-box"><canvas id="c-ext-skill"></canvas></div>
       </div>
     </div>
     <div class="card">
-      <h2>RMSE of every method (W/m2) and skill vs IFS</h2>
+      <h2>Error of every method and % lower error than IFS (in brackets)</h2>
       <div class="table-scroll"><table id="tbl-ext"></table></div>
     </div>
   </section>
@@ -356,7 +362,7 @@
     <a href="/docs">API</a>
   </div>
 </footer>
-<script src="/static/app.js?v=7"></script>
-<script src="/static/fx.js?v=7"></script>
+<script src="/static/app.js?v=10"></script>
+<script src="/static/fx.js?v=10"></script>
 </body>
 </html>

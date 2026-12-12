@@ -118,6 +118,7 @@ def _rmse_rows(df: pd.DataFrame, by: str, cols: list[str]) -> pd.DataFrame:
         y = g["ghi_tgt"].values
         out = {c: float(np.sqrt(np.mean((g[f"pred_{c}"].values - y) ** 2))) for c in cols}
         out["n"] = len(g)
+        out["ghi_mean"] = float(y.mean())          # for % scaling in the dashboard
         return pd.Series(out)
     return df.groupby(by).apply(f, include_groups=False).round(2).reset_index()
 

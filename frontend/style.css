@@ -306,3 +306,9 @@ tr.sel td { font-weight: 650; background: #fff6cc; }
 .foot a { color: var(--yellow); }
 
 @media (max-width: 900px) { .filters { top: 142px; } }
+
+/* Numbers + CSV under each chart */
+.data-tools { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
+.btn.small { padding: 6px 12px; font-size: 12.5px; }
+.chart-table { margin-top: 10px; max-height: 360px; }
+.chart-table td:first-child, .chart-table th:first-child { white-space: nowrap; }
