@@ -53,7 +53,7 @@ const errKey = () => (pctMode() ? "nRMSE_pct" : "RMSE");
 const errUnit = () => (pctMode() ? "% of average GHI" : "W/m2");
 const errAxis = (what = "RMSE") => `${what} (${errUnit()})`;
 const errTip = (c) => `${c.dataset.label}: ${c.raw == null ? "n/a" : c.raw.toFixed(1)} ${pctMode() ? "%" : "W/m2"}`;
-const pctBetter = (s) => (s == null ? "" : `${s >= 0 ? "" : "-"}${Math.abs(Math.round(s * 100))}%`);
+const pctBetter = (s) => (s == null ? "" : `${Math.round(s * 100) || 0}%`);
 const charts = {};
 let meta = null;
 
@@ -446,15 +446,23 @@ async function loadEval() {
   });
 
   const fmt = (v, d = 1) => (v == null ? "" : v.toFixed(d));
-  const sk = (v) => `<td class="${v >= 0 ? "pos" : "neg"}">${fmt(v, 2)}</td>`;
+  // One horizon only (the one selected), errors in the chosen unit, skill as % lower error
+  const sk = (v) => `<td class="${v >= 0 ? "pos" : "neg"}">${pctBetter(v)}</td>`;
   const order = [mk, ...BASELINES, "oracle_weather"];
+  const meanGhi = (r) => (100 * r.RMSE) / r.nRMSE_pct;               // average daytime GHI of the scored hours
+  const errCells = (r) => pctMode()
+    ? `<td>${fmt(r.nRMSE_pct)}</td><td>${fmt((100 * r.MAE) / meanGhi(r))}</td>`
+    : `<td>${fmt(r.RMSE)}</td><td>${fmt(r.MAE)}</td><td>${fmt(r.nRMSE_pct)}</td>`;
+  const errHead = pctMode()
+    ? "<th>RMSE (% of avg GHI)</th><th>MAE (% of avg GHI)</th>"
+    : "<th>RMSE (W/m2)</th><th>MAE (W/m2)</th><th>RMSE as % of avg GHI</th>";
   $("tbl-metrics").innerHTML =
-    `<thead><tr><th>Model</th><th>Horizon</th><th>RMSE</th><th>MAE</th><th>nRMSE %</th><th>R2</th>` +
-    "<th>Skill vs clim.</th><th>Skill vs pers.</th><th>Skill vs smart pers.</th></tr></thead><tbody>" +
-    m.filter((r) => order.includes(r.model))
-      .sort((a, b) => a.horizon - b.horizon || order.indexOf(a.model) - order.indexOf(b.model))
-      .map((r) => `<tr class="${r.model === mk ? "sel" : ""}"><td>${label(r.model)}</td><td>${r.horizon} h</td>` +
-        `<td>${fmt(r.RMSE)}</td><td>${fmt(r.MAE)}</td><td>${fmt(r.nRMSE_pct)}</td><td>${fmt(r.R2, 3)}</td>` +
+    `<thead><tr><th>Model (${hz} h ahead)</th>${errHead}<th>R2</th>` +
+    "<th>Lower error than climatology</th><th>than persistence</th><th>than smart persistence</th></tr></thead><tbody>" +
+    m.filter((r) => order.includes(r.model) && r.horizon === hz)
+      .sort((a, b) => order.indexOf(a.model) - order.indexOf(b.model))
+      .map((r) => `<tr class="${r.model === mk ? "sel" : ""}"><td>${label(r.model)}</td>` +
+        `${errCells(r)}<td>${fmt(r.R2, 3)}</td>` +
         `${sk(r.skill_vs_climatology)}${sk(r.skill_vs_persistence)}${sk(r.skill_vs_smart_persistence)}</tr>`).join("") +
     "</tbody>";
 

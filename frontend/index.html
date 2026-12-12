@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/style.css?v=10">
+  <link rel="stylesheet" href="/static/style.css?v=11">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 48 48%22%3E%3Ccircle cx=%2224%22 cy=%2224%22 r=%2212%22 fill=%22%23f5c400%22/%3E%3C/svg%3E">
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
@@ -200,7 +200,8 @@
       </div>
     </div>
     <div class="card">
-      <h2>Metrics: <span class="model-name"></span> and baselines</h2>
+      <h2>Metrics: <span class="model-name"></span> and baselines at <span class="h-name"></span> <span class="muted scope"></span></h2>
+      <p class="note">Change the horizon above to see another lead time. The table of every model below shows all horizons side by side. "Lower error" is 1 minus RMSE(model) / RMSE(baseline), as a %.</p>
       <div class="table-scroll"><table id="tbl-metrics"></table></div>
     </div>
     <div class="card">
@@ -362,7 +363,7 @@
     <a href="/docs">API</a>
   </div>
 </footer>
-<script src="/static/app.js?v=10"></script>
-<script src="/static/fx.js?v=10"></script>
+<script src="/static/app.js?v=11"></script>
+<script src="/static/fx.js?v=11"></script>
 </body>
 </html>
