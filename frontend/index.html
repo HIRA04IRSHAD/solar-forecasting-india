@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/style.css?v=5">
+  <link rel="stylesheet" href="/static/style.css?v=6">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 48 48%22%3E%3Ccircle cx=%2224%22 cy=%2224%22 r=%2212%22 fill=%22%23f5c400%22/%3E%3C/svg%3E">
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
@@ -29,6 +29,7 @@
     <div class="navlinks" role="tablist">
       <button class="tab active" data-tab="live">Live</button>
       <button class="tab" data-tab="eval">Evaluation</button>
+      <button class="tab" data-tab="external">vs IFS</button>
       <button class="tab" data-tab="explore">Explore 2025</button>
       <button class="tab" data-tab="why">Why it matters</button>
       <button class="tab" data-tab="about">How it works</button>
@@ -202,6 +203,39 @@
     </div>
   </section>
 
+  <!-- EXTERNAL COMPARISON -->
+  <section id="tab-external" class="panel">
+    <div class="card prose">
+      <h2>How we compare with outside forecasts</h2>
+      <p class="note" id="ext-intro"></p>
+    </div>
+    <div class="tiles" id="ext-tiles"></div>
+    <div class="card">
+      <div class="card-head">
+        <h2>Head to head with ECMWF IFS, by horizon <span class="muted scope"></span></h2>
+        <a class="btn" id="dl-external">External comparison CSV</a>
+      </div>
+      <p class="note">RMSE in W/m2, lower is better. The weather centres issue a few runs a day; every forecast here uses only a run that was already published when our forecast is made.</p>
+      <div class="chart-box tall"><canvas id="c-ext"></canvas></div>
+    </div>
+    <div class="grid2">
+      <div class="card">
+        <h2>Same inputs: pvlib vs our model</h2>
+        <p class="note">Both get exactly the same columns: cloud cover at the target hour, sun position, time and place. pvlib turns them into GHI with a fixed formula, our model learns the mapping from 2025 data.</p>
+        <div class="chart-box"><canvas id="c-same"></canvas></div>
+      </div>
+      <div class="card">
+        <h2>Skill vs raw ECMWF IFS</h2>
+        <p class="note">1 minus RMSE(model) / RMSE(IFS). Above zero beats IFS.</p>
+        <div class="chart-box"><canvas id="c-ext-skill"></canvas></div>
+      </div>
+    </div>
+    <div class="card">
+      <h2>RMSE of every method (W/m2) and skill vs IFS</h2>
+      <div class="table-scroll"><table id="tbl-ext"></table></div>
+    </div>
+  </section>
+
   <!-- EXPLORE -->
   <section id="tab-explore" class="panel">
     <div class="card">
@@ -322,7 +356,7 @@
     <a href="/docs">API</a>
   </div>
 </footer>
-<script src="/static/app.js?v=5"></script>
-<script src="/static/fx.js?v=5"></script>
+<script src="/static/app.js?v=6"></script>
+<script src="/static/fx.js?v=6"></script>
 </body>
 </html>

@@ -22,6 +22,8 @@ The dashboard has four tabs:
 | `solarapp/lstm.py` | LSTM in PyTorch (evaluation only: PyTorch is too large for the free server) |
 | `solarapp/train.py` | Leave-one-month-out evaluation of every model, then trains the final models on all of 2025 |
 | `solarapp/live.py` | Fetches live weather from Open-Meteo and runs the saved models |
+| `solarapp/external_fetch.py` | Downloads archived ECMWF IFS, GFS and ICON forecasts for 2025 (Open-Meteo, free) into `data/external/` |
+| `solarapp/external.py` | Outside comparison: pvlib with the same inputs, raw IFS/GFS/ICON, and the hybrid model, written to `artifacts/external_*` |
 | `solarapp/app.py` | FastAPI backend: JSON API under `/api`, serves the dashboard at `/` |
 | `frontend/` | Dashboard (HTML, CSS, JavaScript with Chart.js) |
 | `artifacts/` | Trained models (`models/*.txt`), metrics, out-of-sample predictions, climatology |
@@ -75,3 +77,13 @@ Model names: `lightgbm`, `xgboost`, `hist_gb`, `random_forest`, `ridge`, `mlp`, 
 ## Method in short
 
 The model predicts the clear-sky index (GHI divided by clear-sky GHI) from information available when the forecast is made: recent clear-sky index, cloud cover, rain, humidity, wind, pressure tendency, target hour and season, climatology and city. One model per horizon (1, 6, 12, 24, 48 h). The 10 to 90% band comes from quantile models for LightGBM and from each model's own out-of-sample errors for the others. Evaluation uses leave-one-month-out testing with a 3 day gap, scored on daytime hours, identical for every model. Feature importance is permutation importance (extra error when one input is shuffled), so it is comparable across model types. In the live tab, each lead time uses the model trained for the next horizon up. See `model/README.md` for the full write-up and results.
+
+## Outside comparison (vs IFS tab)
+
+Run `python -m solarapp.external_fetch` once (needs internet), then `python -m solarapp.external` (needs `pvlib`, about 10 minutes).
+
+- **Same inputs:** pvlib's cloud-cover method (clear-sky GHI x (0.35 + 0.65 x (1 - cloud cover))) and our LightGBM get exactly the same columns: cloud cover at the target hour, sun position, time and city. Done twice: with the true ERA5 cloud cover and with the IFS cloud forecast.
+- **Raw weather models:** GHI forecast of ECMWF IFS 0.25, NOAA GFS and DWD ICON, archived runs from 2025.
+- **Hybrid:** our usual inputs plus the weather-model GHI and cloud forecasts.
+- **No look-ahead:** for each horizon only a run that was already published is used: the run from 1 day earlier for 1 to 12 h, 2 days for 24 h, 3 days for 48 h.
+- Same leave-one-month-out split, daytime hours and ERA5 truth as the main evaluation.

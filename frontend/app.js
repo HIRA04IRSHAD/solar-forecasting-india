@@ -516,10 +516,86 @@ async function loadExplore() {
   });
 }
 
+// ------------------------------------------------------------- external comparison
+const EXT_COLORS = {
+  nwp_ifs: "#6a4ce2", nwp_icon: "#9c88f0", nwp_gfs: "#c9bff7",
+  lightgbm: "#00a3a3", hybrid_ifs: "#23964a", hybrid_all: "#0f3d24", climatology: "#f2a600",
+  pvlib_true_cloud: "#f2a600", ml_true_cloud: "#1a7f37", pvlib_ifs_cloud: "#e8590c", ml_ifs_cloud: "#23964a",
+};
+
+async function loadExternal() {
+  const city = scopeCity();
+  const { meta: em, rows } = await api(`/api/external?${qs({ city })}`);
+  const H = meta.horizons;
+  const L = (k) => em.labels[k] || k;
+  const get = (k, h, key = "RMSE") => rows.find((r) => r.model === k && r.horizon === h)?.[key];
+  const has = (k) => rows.some((r) => r.model === k);
+  const best = has("hybrid_all") ? "hybrid_all" : "hybrid_ifs";
+
+  $("ext-intro").innerHTML =
+    `Three outside references, scored on the same daytime hours of 2025 as our models (leave-one-month-out, ERA5 as truth). ` +
+    `<b>1. Same-input method:</b> pvlib, the standard open-source solar library, turns cloud cover and sun position into GHI; our model gets exactly the same columns. ` +
+    `<b>2. Raw weather models:</b> archived operational forecasts from ${em.nwp.join(", ")}, taken from the Open-Meteo archive of past runs. ` +
+    `<b>3. Hybrid:</b> our usual inputs plus the weather-model forecasts, so the machine learning corrects their errors for each city. ` +
+    `Our extra: one forecast every hour for 1, 6, 12, 24 and 48 h ahead.`;
+
+  const hz = state.horizon;
+  const sk = (k, h) => 1 - get(k, h) / get("nwp_ifs", h);
+  $("ext-tiles").innerHTML = [
+    ["Best hybrid RMSE", `${get(best, hz).toFixed(1)} <small>W/m2</small>`],
+    ["Raw ECMWF IFS RMSE", `${get("nwp_ifs", hz).toFixed(1)} <small>W/m2</small>`],
+    ["Hybrid skill vs IFS", `${sk(best, hz).toFixed(2)}`],
+    ["Same input: ours vs pvlib", `${get("ml_ifs_cloud", hz).toFixed(0)} <small>vs ${get("pvlib_ifs_cloud", hz).toFixed(0)} W/m2</small>`],
+  ].map(([k, v]) => `<div class="tile"><div class="tile-label">${k}, ${hz} h</div><div class="tile-value">${v}</div></div>`).join("");
+
+  const headKeys = ["nwp_ifs", "nwp_icon", "nwp_gfs", "climatology", "lightgbm", "hybrid_ifs", "hybrid_all"].filter(has);
+  draw("c-ext", {
+    type: "line",
+    data: {
+      labels: H.map((h) => `${h} h`),
+      datasets: headKeys.map((k) => line(L(k), H.map((h) => get(k, h)), EXT_COLORS[k], {
+        borderWidth: k.startsWith("hybrid") ? 3 : 2, borderDash: k.startsWith("nwp_") ? [6, 4] : [], pointRadius: 3,
+      })),
+    },
+    options: { interaction: hoverOpts, plugins: { tooltip: { callbacks: { label: wm2 } } },
+      scales: { y: { title: { display: true, text: "RMSE (W/m2)" } } } },
+  });
+
+  const sameKeys = ["pvlib_true_cloud", "ml_true_cloud", "pvlib_ifs_cloud", "ml_ifs_cloud"].filter(has);
+  draw("c-same", {
+    type: "bar",
+    data: { labels: H.map((h) => `${h} h`),
+      datasets: sameKeys.map((k) => ({ label: L(k), data: H.map((h) => get(k, h)), backgroundColor: EXT_COLORS[k], borderRadius: 4 })) },
+    options: { plugins: { tooltip: { callbacks: { label: wm2 } } }, scales: { y: { title: { display: true, text: "RMSE (W/m2)" } } } },
+  });
+
+  const skillKeys = ["lightgbm", "nwp_icon", "ml_ifs_cloud", "hybrid_ifs", "hybrid_all"].filter(has);
+  draw("c-ext-skill", {
+    type: "bar",
+    data: { labels: H.map((h) => `${h} h`),
+      datasets: skillKeys.map((k) => ({ label: L(k), data: H.map((h) => sk(k, h)), backgroundColor: EXT_COLORS[k], borderRadius: 4 })) },
+    options: { plugins: { tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${c.raw.toFixed(2)}` } } },
+      scales: { y: { title: { display: true, text: "Skill vs IFS" } } } },
+  });
+
+  const fmt = (v, d = 1) => (v == null ? "" : v.toFixed(d));
+  const order = ["hybrid_all", "hybrid_ifs", "nwp_ifs", "nwp_icon", "nwp_gfs", "lightgbm",
+    "ml_ifs_cloud", "pvlib_ifs_cloud", "ml_true_cloud", "pvlib_true_cloud", "climatology", "smart_persistence"].filter(has);
+  $("tbl-ext").innerHTML =
+    `<thead><tr><th>Method</th>${H.map((h) => `<th>${h} h</th>`).join("")}</tr></thead><tbody>` +
+    order.map((k) => `<tr class="${k === best ? "sel" : ""}"><td>${L(k)}</td>` + H.map((h) => {
+      const v = get(k, h), s = sk(k, h);
+      const lo = Math.min(...order.filter((x) => !x.includes("true_cloud")).map((x) => get(x, h)));
+      const cell = v === lo ? `<b>${fmt(v)}</b>` : fmt(v);
+      return `<td>${cell} <span class="${s >= 0 ? "pos" : "neg"}">(${s >= 0 ? "+" : ""}${s.toFixed(2)})</span></td>`;
+    }).join("") + "</tr>").join("") + "</tbody>";
+  $("dl-external").href = `/api/download/external.csv?${qs({ city })}`;
+}
+
 // ------------------------------------------------------------- wiring
 function refresh() {
   fillNames();
-  const run = { live: loadLive, eval: loadEval, explore: loadExplore, about: async () => {}, why: async () => {} }[state.tab];
+  const run = { live: loadLive, eval: loadEval, external: loadExternal, explore: loadExplore, about: async () => {}, why: async () => {} }[state.tab];
   run().catch((e) => console.error(e));
 }
 
@@ -527,15 +603,17 @@ function setTab(tab) {
   state.tab = tab;
   // "All 5 cities" only makes sense on the evaluation tab
   const allOpt = $("city").querySelector('option[value="all"]');
-  allOpt.hidden = tab !== "eval";
-  allOpt.disabled = tab !== "eval";
-  if (tab !== "eval" && state.city === "all") { state.city = "Delhi"; $("city").value = "Delhi"; }
+  const multi = tab === "eval" || tab === "external";
+  allOpt.hidden = !multi;
+  allOpt.disabled = !multi;
+  if (!multi && state.city === "all") { state.city = "Delhi"; $("city").value = "Delhi"; }
   document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
   document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${tab}`));
   document.querySelectorAll(".only-eval, .only-explore").forEach((el) => {
-    el.style.display = (tab === "eval" && el.classList.contains("only-eval")) ||
+    el.style.display = ((tab === "eval" || tab === "external") && el.classList.contains("only-eval")) ||
                        (tab === "explore" && el.classList.contains("only-explore")) ? "" : "none";
   });
+  $("model").parentElement.style.display = tab === "external" ? "none" : "";
   const info = tab === "about" || tab === "why";
   $("city").parentElement.parentElement.style.display = info ? "none" : "";
   const [eyebrow, title] = SECTION_TITLES[tab];
@@ -547,6 +625,7 @@ function setTab(tab) {
 const SECTION_TITLES = {
   live: ["Live forecast", "The next 48 hours of sunshine."],
   eval: ["Model evaluation", "How good is each model?"],
+  external: ["Outside comparison", "Same inputs, real weather models."],
   explore: ["Explore 2025", "Every hour of a full year, tested."],
   why: ["Why it matters", "Sunshine you can plan around."],
   about: ["How it works", "From sun angle to forecast."],

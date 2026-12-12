@@ -227,6 +227,34 @@ def scatter(model: str = "lightgbm", horizon: int = 24, city: str | None = None,
 
 
 # =====================================================================
+# 5b. API: external comparison (pvlib same input, raw NWP, hybrid)
+# =====================================================================
+
+def _external_table(city: str | None) -> pd.DataFrame:
+    """External comparison metrics: all cities or one city."""
+    name = "external_metrics_by_city.csv" if city else "external_metrics.csv"
+    path = os.path.join(ART, name)
+    if not os.path.exists(path):
+        raise HTTPException(404, "external comparison not computed: run python -m solarapp.external")
+    t = pd.read_csv(path)
+    return t[t["city"] == city] if city else t
+
+
+@app.get("/api/external")
+def external(city: str | None = None):
+    """pvlib vs our ML (same input), raw IFS/GFS/ICON, hybrid. Every horizon."""
+    _check(city, None)
+    return {"meta": _json("external_meta.json"), "rows": _records(_external_table(city).round(4))}
+
+
+@app.get("/api/download/external.csv")
+def download_external(city: str | None = None):
+    """CSV: external comparison, every horizon."""
+    _check(city, None)
+    return _csv(_external_table(city).round(4), f"external_comparison_{city or 'all_cities'}.csv")
+
+
+# =====================================================================
 # 6. API: CSV downloads
 # =====================================================================
 

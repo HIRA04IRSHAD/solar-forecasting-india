@@ -1,0 +1,30 @@
+{
+  "nwp": [
+    "ECMWF IFS",
+    "NOAA GFS",
+    "DWD ICON"
+  ],
+  "lead_day": {
+    "1": 1,
+    "6": 1,
+    "12": 1,
+    "24": 2,
+    "48": 3
+  },
+  "labels": {
+    "climatology": "Climatology",
+    "smart_persistence": "Smart persistence",
+    "lightgbm": "Our LightGBM (no NWP)",
+    "pvlib_true_cloud": "pvlib, true cloud (same input)",
+    "ml_true_cloud": "Our ML, true cloud (same input)",
+    "pvlib_ifs_cloud": "pvlib, IFS cloud forecast (same input)",
+    "ml_ifs_cloud": "Our ML, IFS cloud forecast (same input)",
+    "nwp_ifs": "ECMWF IFS (raw)",
+    "nwp_gfs": "NOAA GFS (raw)",
+    "nwp_icon": "DWD ICON (raw)",
+    "hybrid_ifs": "Hybrid: our features + IFS",
+    "hybrid_all": "Hybrid: our features + IFS, GFS, ICON"
+  },
+  "pvlib_offset": 0.35,
+  "source": "Open-Meteo Previous Runs API (archived operational forecasts)"
+}
