@@ -2,7 +2,7 @@
 Live forecasts: Open-Meteo weather (free, no key) -> same inputs as training ->
 saved models, lead times 1 to 48 h.
 
-NWP comparison: ECMWF IFS solar radiation via Open-Meteo.
+NWP: ECMWF IFS, NOAA GFS, DWD ICON forecasts via Open-Meteo (comparison line + hybrid inputs).
 """
 from __future__ import annotations
 
@@ -32,6 +32,7 @@ HOURLY = ("shortwave_radiation,cloud_cover,precipitation,temperature_2m,dew_poin
 CACHE_SECONDS = 15 * 60                        # server-side cache
 LEADS = list(range(1, 49))                     # lead times (h)
 FEATS = M.NOW_FEATURES + M.TARGET_TIME_FEATURES
+NWP_MODELS = {"ecmwf_ifs025": "ifs", "gfs_global": "gfs", "icon_global": "icon"}   # Open-Meteo name -> key
 
 
 # =====================================================================
@@ -39,10 +40,11 @@ FEATS = M.NOW_FEATURES + M.TARGET_TIME_FEATURES
 # =====================================================================
 
 def request_params(lat: float, lon: float, ifs: bool = False) -> dict:
-    """Open-Meteo query: past 4 days + 3 day forecast, or IFS radiation only."""
+    """Open-Meteo query: past 4 days + 3 day forecast, or NWP radiation + cloud (3 models)."""
     p = dict(latitude=lat, longitude=lon, timezone="GMT", wind_speed_unit="ms")
     if ifs:
-        return dict(p, hourly="shortwave_radiation", forecast_days=3, models="ecmwf_ifs025")
+        return dict(p, hourly="shortwave_radiation,cloud_cover", past_days=1, forecast_days=3,
+                    models=",".join(NWP_MODELS))
     return dict(p, hourly=HOURLY, past_days=4, forecast_days=3)
 
 
@@ -66,6 +68,9 @@ class LiveForecaster:
             self.clim = json.load(f)
         with open(os.path.join(M.RES_DIR, "meta.json")) as f:
             self.resid_q = json.load(f)["residual_quantiles"]
+        # Hybrid: band quantiles (optional file)
+        ext = os.path.join(M.RES_DIR, "external_meta.json")
+        self.hyb_q = json.load(open(ext)).get("hybrid_resid_q", {}) if os.path.exists(ext) else {}
         self._cache: dict[str, tuple[float, dict]] = {}
 
     def model(self, name: str, h: int):
@@ -77,6 +82,9 @@ class LiveForecaster:
             if name in ("lightgbm", "q10", "q90"):
                 kind = "point" if name == "lightgbm" else name
                 self._models[key] = lgb.Booster(model_file=path(f"h{h}_{kind}.txt"))
+            # Hybrid: LightGBM + NWP inputs
+            elif name.startswith("hybrid_"):
+                self._models[key] = lgb.Booster(model_file=path(f"h{h}_{name}.txt"))
             # XGBoost
             elif name == "xgboost":
                 m = xgb.XGBRegressor(n_jobs=1)
@@ -95,6 +103,19 @@ class LiveForecaster:
         for h in M.HORIZONS:
             for name in Z.SERVABLE + ["q10", "q90"]:
                 self.model(name, h)
+            for kind in ("ifs", "all"):
+                if self.has_hybrid(kind):
+                    self.model(f"hybrid_{kind}", h)
+
+    def has_hybrid(self, kind: str) -> bool:
+        """Hybrid model files present for every horizon."""
+        return all(os.path.exists(os.path.join(MODEL_DIR, f"h{h}_hybrid_{kind}.txt"))
+                   for h in M.HORIZONS) and bool(self.hyb_q)
+
+    def predict_hybrid(self, kind: str, h: int, X: pd.DataFrame) -> np.ndarray:
+        """Hybrid kc: columns in the booster's own feature order."""
+        b = self.model(f"hybrid_{kind}", h)
+        return np.clip(b.predict(X[b.feature_name()].astype(float)), 0, 1.5)
 
     def predict_kc(self, name: str, h: int, X: pd.DataFrame) -> np.ndarray:
         """Predict clear-sky index, clipped."""
@@ -117,7 +138,7 @@ class LiveForecaster:
         return r.json()["hourly"], ifs
 
     @staticmethod
-    def to_frame(h: dict, ifs_h: dict | None) -> tuple[pd.DataFrame, pd.Series | None]:
+    def to_frame(h: dict, ifs_h: dict | None) -> tuple[pd.DataFrame, pd.DataFrame | None]:
         """Open-Meteo JSON -> ERA5-style columns (unit conversion)."""
         t = pd.to_datetime(h["time"])
         col = lambda k: np.array([np.nan if v is None else v for v in h[k]], dtype=float)
@@ -135,12 +156,17 @@ class LiveForecaster:
             "wind_v_ms": -ws * np.cos(wd),
             "surface_pressure_Pa": col("surface_pressure") * 100,
         }, index=t)
-        # IFS radiation series
-        ifs = None
+        # NWP: <key>_sw (W/m2), <key>_cc (fraction); single-model reply = IFS
+        nwp = None
         if ifs_h and ifs_h.get("time"):
-            ifs = pd.Series([np.nan if v is None else v for v in ifs_h["shortwave_radiation"]],
-                            index=pd.to_datetime(ifs_h["time"]), dtype=float)
-        return raw, ifs
+            vals = lambda k: [np.nan if v is None else v for v in ifs_h[k]]
+            nwp = pd.DataFrame(index=pd.to_datetime(ifs_h["time"]))
+            for om, key in NWP_MODELS.items():
+                for var, short, scale in (("shortwave_radiation", "sw", 1), ("cloud_cover", "cc", 100)):
+                    k = f"{var}_{om}" if f"{var}_{om}" in ifs_h else (var if key == "ifs" else None)
+                    if k and k in ifs_h:
+                        nwp[f"{key}_{short}"] = np.array(vals(k), dtype=float) / scale
+        return raw, nwp
 
     # ------------------------------------------------------------ forecast
     def forecast(self, city: str, hourly: dict | None = None, ifs_hourly: dict | None = None) -> dict:
@@ -153,7 +179,8 @@ class LiveForecaster:
             hourly, ifs_hourly = self.fetch(city)
 
         # Step 2: issue time + hide future values
-        raw, ifs = self.to_frame(hourly, ifs_hourly)
+        raw, nwp = self.to_frame(hourly, ifs_hourly)
+        ifs = nwp["ifs_sw"] if nwp is not None and "ifs_sw" in nwp else None
         now = pd.Timestamp.now("UTC").tz_localize(None).floor("h")
         issue = min(now, raw.index.max() - pd.Timedelta(hours=49))
         raw.loc[raw.index > issue] = np.nan
@@ -182,6 +209,17 @@ class LiveForecaster:
             row["ghi_same_hour_prev"] = d.at[prev, "ghi"]
             row["kc_clim"] = table[tgt.dayofyear - 1] if table else np.nan
             row["lead"], row["model_horizon"] = lead, model_horizon(lead)
+            # NWP features for the target hour (hybrid inputs)
+            for key in NWP_MODELS.values():
+                if nwp is None or f"{key}_sw" not in nwp:
+                    continue
+                sw3 = nwp[f"{key}_sw"].reindex([tgt - pd.Timedelta(hours=1), tgt, tgt + pd.Timedelta(hours=1)])
+                sw = sw3.iloc[1]
+                row[f"{key}_sw"] = sw
+                row[f"{key}_cc"] = nwp[f"{key}_cc"].get(tgt, np.nan) if f"{key}_cc" in nwp else np.nan
+                cs_t = row["cs_tgt"]
+                row[f"{key}_kc"] = np.clip(sw / cs_t, 0, 1.5) if cs_t > 0 else np.nan
+                row[f"{key}_sw_3h"] = np.nanmean(sw3.values) if sw3.notna().any() else np.nan
             frames.append(row)
         # Step 4: feature table, numeric types
         F = pd.DataFrame(frames).reset_index(drop=True)
@@ -210,6 +248,22 @@ class LiveForecaster:
                     lo[idx] = np.clip(kc[idx] + r10, 0, 1.5)
                     hi[idx] = np.clip(kc[idx] + r90, 0, 1.5)
             preds[name] = (kc * cs, lo * cs, hi * cs)
+
+        # Step 5b: hybrid (our features + NWP), all 3 models if complete, else IFS only
+        hybrid_kind = None
+        for kind, keys in (("all", list(NWP_MODELS.values())), ("ifs", ["ifs"])):
+            cols = [f"{k}_{v}" for k in keys for v in ("sw", "cc")]
+            if self.has_hybrid(kind) and all(c in F for c in cols) and F.loc[day, cols].notna().all().all():
+                hybrid_kind = kind
+                break
+        if hybrid_kind:
+            kc, lo, hi = night_kc.copy(), night_kc.copy(), night_kc.copy()
+            for hm, idx in F[day].groupby("model_horizon").groups.items():
+                kc[idx] = self.predict_hybrid(hybrid_kind, hm, F.loc[idx])
+                r10, r90 = self.hyb_q[str(hm)][hybrid_kind]
+                lo[idx] = np.clip(kc[idx] + r10, 0, 1.5)
+                hi[idx] = np.clip(kc[idx] + r90, 0, 1.5)
+            preds["hybrid"] = (kc * cs, lo * cs, hi * cs)
 
         # Step 6: JSON response (forecast, last 48 h observed, now, daily energy)
         rnd = lambda v: round(float(v), 1) if v is not None and np.isfinite(v) else None
@@ -243,7 +297,8 @@ class LiveForecaster:
                      wind=round(float(last["wind"]), 1), ghi=round(float(last["ghi"]), 1)),
             forecast=rows, observed=obs,
             next24_kwh={n: round(float(p[0][:24].sum()) / 1000, 2) for n, p in preds.items()},
-            source="Open-Meteo (inputs) and ECMWF IFS 0.25 via Open-Meteo (NWP comparison)",
+            hybrid_kind=hybrid_kind,
+            source="Open-Meteo (inputs); ECMWF IFS 0.25, NOAA GFS and DWD ICON via Open-Meteo (hybrid inputs)",
         )
         self._cache[city] = (time.time(), result)
         return result

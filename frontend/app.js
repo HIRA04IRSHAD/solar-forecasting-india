@@ -11,6 +11,7 @@ const COLORS = {
   persistence: "#e8590c",
   oracle_weather: "#6a4ce2",
   ifs: "#6a4ce2",
+  hybrid: "#0b5394",
   clear_sky: "#b5b5b5",
   muted: "#c9c9c9",
   band: "rgba(26,127,55,0.16)",
@@ -121,7 +122,7 @@ async function liveForecast(city) {
   try {
     const [w, ifs] = await Promise.all([
       fetch(`${base}&hourly=${OM_VARS}&past_days=4&forecast_days=3`).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); }),
-      fetch(`${base}&hourly=shortwave_radiation&forecast_days=3&models=ecmwf_ifs025`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch(`${base}&hourly=shortwave_radiation,cloud_cover&past_days=1&forecast_days=3&models=ecmwf_ifs025,gfs_global,icon_global`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
     ]);
     const r = await fetch("/api/live", {
       method: "POST", headers: { "Content-Type": "application/json" },
@@ -158,6 +159,8 @@ async function loadLive() {
   const lastObs = obs.length ? obs[obs.length - 1].ghi : null;
   const joinPad = (arr) => [...obs.map((_, i) => (i === obs.length - 1 ? lastObs : null)), ...arr];
   const sel = (f) => f.models[mk];
+  const hyb = fc.length && fc[0].models.hybrid ? (f) => f.models.hybrid : null;
+  const hybLabel = d.hybrid_kind === "ifs" ? "Hybrid (ours + IFS)" : "Hybrid (ours + IFS, GFS, ICON)";
   const timeScales = {
     x: { ticks: { maxTicksLimit: 12, maxRotation: 0 }, grid: { display: false } },
     y: { beginAtZero: true, title: { display: true, text: "GHI (W/m2)" } },
@@ -172,6 +175,7 @@ async function loadLive() {
         line("10%", pad(fc.map((f) => sel(f).q10)), "transparent", { pointHoverRadius: 0 }),
         line("10 to 90% band", pad(fc.map((f) => sel(f).q90)), "transparent", { fill: "-1", backgroundColor: COLORS.band, pointHoverRadius: 0 }),
         line(label(mk), joinPad(fc.map((f) => sel(f).pred)), COLORS.selected, { borderWidth: 2.5 }),
+        ...(hyb ? [line(hybLabel, joinPad(fc.map((f) => hyb(f).pred)), COLORS.hybrid, { borderWidth: 3 })] : []),
         line("ECMWF IFS", pad(fc.map((f) => f.ifs)), COLORS.ifs),
         line("Climatology", pad(fc.map((f) => f.climatology)), COLORS.climatology, { borderWidth: 1.5 }),
         line("Smart persistence", pad(fc.map((f) => f.smart_persistence)), COLORS.smart_persistence, { borderWidth: 1.5, hidden: true }),
@@ -194,8 +198,11 @@ async function loadLive() {
     type: "line",
     data: {
       labels: fc.map((f) => shortTime(f.time_ist)),
-      datasets: live.map((m) => line(label(m), fc.map((f) => f.models[m].pred), MODEL_COLORS[m],
-        { borderWidth: m === mk ? 3 : 1.5 })),
+      datasets: [
+        ...live.map((m) => line(label(m), fc.map((f) => f.models[m].pred), MODEL_COLORS[m],
+          { borderWidth: m === mk ? 3 : 1.5 })),
+        ...(hyb ? [line(hybLabel, fc.map((f) => hyb(f).pred), COLORS.hybrid, { borderWidth: 3 })] : []),
+      ],
     },
     options: {
       interaction: hoverOpts,
@@ -205,17 +212,21 @@ async function loadLive() {
   });
 
   $("live-status").textContent =
-    `Inputs: ${d.source}. Lead times 2 to 48 h use the model trained for the next horizon up (1, 6, 12, 24, 48 h).`;
+    `Inputs: ${d.source}. Lead times 2 to 48 h use the model trained for the next horizon up (1, 6, 12, 24, 48 h).` +
+    (hyb ? ` The hybrid adds the weather models' own GHI and cloud forecasts to our inputs; in the 2025 test it beat raw ECMWF IFS at every horizon (see the vs IFS tab).`
+         : " Weather-model forecasts were unavailable, so the hybrid is not shown.");
 
   const rows = fc.filter((f) => f.clear_sky >= 50);
   const n = (v) => (v == null ? "n/a" : Math.round(v));
   const others = live.filter((m) => m !== mk);
   $("tbl-live").innerHTML =
     `<thead><tr><th>Time (IST)</th><th>Lead (h)</th><th>${label(mk)}</th><th>10 to 90%</th>` +
+    (hyb ? `<th>${hybLabel}</th><th>Hybrid 10 to 90%</th>` : "") +
     others.map((m) => `<th>${label(m)}</th>`).join("") +
     "<th>ECMWF IFS</th><th>Climatology</th><th>Clear sky</th></tr></thead><tbody>" +
     rows.map((f) => `<tr><td>${shortTime(f.time_ist)}</td><td>${f.lead}</td><td><b>${n(sel(f).pred)}</b></td>` +
       `<td>${n(sel(f).q10)} to ${n(sel(f).q90)}</td>` +
+      (hyb ? `<td><b>${n(hyb(f).pred)}</b></td><td>${n(hyb(f).q10)} to ${n(hyb(f).q90)}</td>` : "") +
       others.map((m) => `<td>${n(f.models[m].pred)}</td>`).join("") +
       `<td>${n(f.ifs)}</td><td>${n(f.climatology)}</td><td>${n(f.clear_sky)}</td></tr>`).join("") +
     "</tbody>";

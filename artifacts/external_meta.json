@@ -26,5 +26,62 @@
     "hybrid_all": "Hybrid: our features + IFS, GFS, ICON"
   },
   "pvlib_offset": 0.35,
+  "hybrid_nwp": [
+    "ifs",
+    "gfs",
+    "icon"
+  ],
+  "hybrid_resid_q": {
+    "1": {
+      "ifs": [
+        -0.0929,
+        0.0879
+      ],
+      "all": [
+        -0.0921,
+        0.0883
+      ]
+    },
+    "6": {
+      "ifs": [
+        -0.1473,
+        0.1143
+      ],
+      "all": [
+        -0.1405,
+        0.1131
+      ]
+    },
+    "12": {
+      "ifs": [
+        -0.1521,
+        0.1153
+      ],
+      "all": [
+        -0.1424,
+        0.117
+      ]
+    },
+    "24": {
+      "ifs": [
+        -0.1623,
+        0.1226
+      ],
+      "all": [
+        -0.1529,
+        0.1233
+      ]
+    },
+    "48": {
+      "ifs": [
+        -0.186,
+        0.138
+      ],
+      "all": [
+        -0.173,
+        0.1326
+      ]
+    }
+  },
   "source": "Open-Meteo Previous Runs API (archived operational forecasts)"
 }

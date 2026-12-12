@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/style.css?v=6">
+  <link rel="stylesheet" href="/static/style.css?v=7">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 48 48%22%3E%3Ccircle cx=%2224%22 cy=%2224%22 r=%2212%22 fill=%22%23f5c400%22/%3E%3C/svg%3E">
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
@@ -108,7 +108,7 @@
     <div class="card">
       <div class="card-head">
         <h2>Next 48 hours: <span class="model-name"></span></h2>
-        <p class="note">Left of the line: observed GHI. Right: forecasts made now. Shaded band is the 10 to 90% range of the selected model.</p>
+        <p class="note">Left of the line: observed GHI. Right: forecasts made now. Shaded band is the 10 to 90% range of the selected model. Blue line: the hybrid, our best model, which also reads the ECMWF IFS, GFS and ICON forecasts.</p>
       </div>
       <div class="chart-box tall"><canvas id="c-live"></canvas></div>
       <p class="note" id="live-status"></p>
@@ -116,7 +116,7 @@
     <div class="card">
       <div class="card-head">
         <h2>All models, next 48 hours</h2>
-        <p class="note">The same live inputs run through every model that can run on this server.</p>
+        <p class="note">The same live inputs run through every model that can run on this server, plus the hybrid.</p>
       </div>
       <div class="chart-box"><canvas id="c-live-all"></canvas></div>
     </div>
@@ -356,7 +356,7 @@
     <a href="/docs">API</a>
   </div>
 </footer>
-<script src="/static/app.js?v=6"></script>
-<script src="/static/fx.js?v=6"></script>
+<script src="/static/app.js?v=7"></script>
+<script src="/static/fx.js?v=7"></script>
 </body>
 </html>

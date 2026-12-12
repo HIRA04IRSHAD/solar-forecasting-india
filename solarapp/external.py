@@ -123,6 +123,11 @@ def nwp_features(n: str) -> list[str]:
     return [f"{n}_sw", f"{n}_cc", f"{n}_kc", f"{n}_sw_3h"]
 
 
+def hybrid_features(nwps: list[str]) -> list[str]:
+    """Hybrid inputs: our 31 features + NWP features (order fixed for live use)."""
+    return M.NOW_FEATURES + M.TARGET_TIME_FEATURES + [c for n in nwps for c in nwp_features(n)]
+
+
 # =====================================================================
 # 4. Models
 # =====================================================================
@@ -180,10 +185,9 @@ def evaluate(ds: pd.DataFrame, nwps: list[str]) -> pd.DataFrame:
 
         # Hybrid: our features + NWP
         if "ifs" in nwps:
-            test["pred_hybrid_ifs"] = lgb_fit_predict(train, test, base + nwp_features("ifs"))
+            test["pred_hybrid_ifs"] = lgb_fit_predict(train, test, hybrid_features(["ifs"]))
         if len(nwps) > 1:
-            allf = base + [c for n in nwps for c in nwp_features(n)]
-            test["pred_hybrid_all"] = lgb_fit_predict(train, test, allf)
+            test["pred_hybrid_all"] = lgb_fit_predict(train, test, hybrid_features(nwps))
         outs.append(test)
     return pd.concat(outs)
 
@@ -207,7 +211,34 @@ def score(df: pd.DataFrame, models: list[str]) -> pd.DataFrame:
 
 
 # =====================================================================
-# 6. Main
+# 6. Final hybrid models (live tab)
+# =====================================================================
+
+MODEL_DIR = os.path.join(M.RES_DIR, "models")
+
+
+def train_final(ds: pd.DataFrame, h: int, nwps: list[str]) -> None:
+    """Hybrid on all 2025 data -> models/h<h>_hybrid_<kind>.txt."""
+    ds = ds.copy()
+    ds["kc_clim"] = M.climatology_kc(ds, ds, leave_one_out=True)
+    kinds = {"ifs": ["ifs"]}
+    if len(nwps) > 1:
+        kinds["all"] = nwps
+    for kind, use in kinds.items():
+        m = lgb.LGBMRegressor(**M.LGB_PARAMS)
+        m.fit(ds[hybrid_features(use)], ds["kc_tgt"], sample_weight=ds["cs_tgt"] ** 2 / 1e5,
+              categorical_feature=["city_code"])
+        m.booster_.save_model(os.path.join(MODEL_DIR, f"h{h}_hybrid_{kind}.txt"))
+
+
+def resid_quantiles(out: pd.DataFrame, model: str) -> list[float]:
+    """10% / 90% out-of-sample error in clear-sky index units (live band)."""
+    r = (out["ghi_tgt"] - out[f"pred_{model}"]) / out["cs_tgt"]
+    return [round(float(r.quantile(0.1)), 4), round(float(r.quantile(0.9)), 4)]
+
+
+# =====================================================================
+# 7. Main
 # =====================================================================
 
 def main() -> None:
@@ -221,11 +252,15 @@ def main() -> None:
     if len(nwps) < 2:
         models.remove("hybrid_all")
 
-    by_h, by_city, preds = [], [], []
+    os.makedirs(MODEL_DIR, exist_ok=True)
+    by_h, by_city, preds, band = [], [], [], {}
     for h in M.HORIZONS:
         print(f"h={h}: building", flush=True)
         ds = build(cities, h, nwps)
         out = evaluate(ds, nwps)
+        train_final(ds, h, nwps)
+        band[h] = {k: resid_quantiles(out, f"hybrid_{k}") for k in ("ifs", "all")
+                   if f"pred_hybrid_{k}" in out}
         by_h.append(score(out, models).assign(horizon=h))
         for c, g in out.groupby("city"):
             by_city.append(score(g, models).assign(horizon=h, city=c))
@@ -242,6 +277,7 @@ def main() -> None:
                             index=False, compression="gzip")
     meta = dict(nwp=[NWP_LABEL[n] for n in nwps], lead_day=LEAD_DAY,
                 labels={m: LABELS[m] for m in models}, pvlib_offset=PVLIB_OFFSET,
+                hybrid_nwp=nwps, hybrid_resid_q=band,
                 source="Open-Meteo Previous Runs API (archived operational forecasts)")
     with open(os.path.join(M.RES_DIR, "external_meta.json"), "w") as f:
         json.dump(meta, f, indent=2)
