@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/style.css?v=11">
+  <link rel="stylesheet" href="/static/style.css?v=12">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 48 48%22%3E%3Ccircle cx=%2224%22 cy=%2224%22 r=%2212%22 fill=%22%23f5c400%22/%3E%3C/svg%3E">
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
@@ -55,6 +55,7 @@
       <div><b>1 to 48 h</b><span>ahead</span></div>
       <div><b id="hero-skill">...</b><span>error cut vs best baseline, 6 h</span></div>
     </div>
+    <p class="note hero-src">Error cut: LightGBM vs the best baseline (climatology) at 6 h, daytime hours, from artifacts/metrics_by_horizon.csv. Data: ERA5 reanalysis for 2025 (Copernicus).</p>
   </div>
 </header>
 
@@ -264,17 +265,17 @@
   <!-- WHY IT MATTERS -->
   <section id="tab-why" class="panel">
     <div class="tiles">
-      <div class="tile"><div class="tile-label">India's installed solar</div><div class="tile-value">~175 <small>GW, Oct 2026</small></div></div>
+      <div class="tile"><div class="tile-label">India's installed solar</div><div class="tile-value">174.5 <small>GW, 31 Oct 2026</small></div></div>
       <div class="tile"><div class="tile-label">Non-fossil target</div><div class="tile-value">500 <small>GW by 2030</small></div></div>
       <div class="tile"><div class="tile-label">Grid scheduling block</div><div class="tile-value">15 <small>minutes</small></div></div>
-      <div class="tile"><div class="tile-label">Solar tolerance band</div><div class="tile-value">&plusmn;10% <small>of capacity</small></div></div>
+      <div class="tile"><div class="tile-label">Solar deviation band</div><div class="tile-value">Tighter <small>since 1 Apr 2026</small></div></div>
     </div>
     <div class="card prose">
       <h2>Why forecast sunshine?</h2>
-      <p>Solar power now makes up more than half of India's renewable capacity, about 175 GW by October 2026 according to the Ministry of New and Renewable Energy. Unlike a coal plant, a solar plant cannot choose its output: a passing cloud band can cut a plant's production by more than half within minutes, and a monsoon day can deliver a third of the energy of a clear one. The electricity grid has to match supply and demand every moment, so the people running it need to know in advance how much sunshine is coming.</p>
+      <p>Solar power now makes up more than half of India's renewable capacity (164.6 of about 292 GW on 31 July 2026, counting large hydro), and installed solar reached 174.5 GW by 31 October 2026, according to Ministry of New and Renewable Energy figures. Unlike a coal plant, a solar plant cannot choose its output: a passing band of cloud can cut its production sharply with little warning. In this project's 2025 data, Delhi's dullest day (9 August, in the monsoon) got about 1 kWh/m2 of sunshine, against about 7.9 kWh/m2 on its brightest (23 April). The electricity grid has to match supply and demand every moment, so the people running it need to know in advance how much sunshine is coming.</p>
       <div class="uses num-cards">
         <div><span class="num">01</span><h3>Grid operators</h3><p>Load despatch centres plan the day ahead and every 15 minute block. Good solar forecasts mean fewer expensive backup plants kept running "just in case", and fewer emergency cuts.</p></div>
-        <div><span class="num">02</span><h3>Solar plant owners</h3><p>Plants declare a schedule in 15 minute blocks. Under CERC deviation settlement rules, missing the schedule by more than a tolerance band (around 10% of available capacity for solar) costs money, so forecast accuracy goes straight to revenue.</p></div>
+        <div><span class="num">02</span><h3>Solar plant owners</h3><p>Plants declare a schedule in 15 minute blocks. Under CERC's deviation settlement rules, missing the schedule by more than a tolerance band costs money, so forecast accuracy goes straight to revenue. CERC began tightening that band for wind and solar from 1 April 2026, in phases, and the change has been challenged in court.</p></div>
         <div><span class="num">03</span><h3>Power traders</h3><p>Energy is bought and sold on exchanges in day-ahead and real-time markets. Knowing tomorrow's solar output helps set prices and bids.</p></div>
         <div><span class="num">04</span><h3>Batteries and storage</h3><p>A forecast tells a battery when to charge from midday sun and when to hold energy for the evening peak.</p></div>
         <div><span class="num">05</span><h3>Rooftop and farms</h3><p>Rooftop owners, solar pumps and mini-grids can plan when to run heavy loads, irrigation and maintenance.</p></div>
@@ -282,11 +283,12 @@
       </div>
       <h3>What this project shows</h3>
       <ul>
-        <li>For the next 1 to 12 hours, machine learning on recent weather beats the standard baselines by 15 to 25% in RMSE.</li>
+        <li>For the next 1 to 12 hours, machine learning on recent weather (LightGBM) has 17 to 25% lower RMSE than the best standard baseline.</li>
         <li>For a day or two ahead, today's weather alone is not enough: every model ends up only a little better than climatology.</li>
-        <li>The oracle weather test shows that adding real weather forecasts (such as ECMWF IFS) could cut the day-ahead error by about 40%. That is the clearest next step.</li>
+        <li>The oracle weather test shows that adding real weather forecasts (such as ECMWF IFS) could cut the day-ahead (24 h) error by about 40% compared with climatology, or about a third compared with our LightGBM model. That is the clearest next step.</li>
       </ul>
-      <p class="muted">Sources: MNRE installed capacity (via PIB and trade press, Oct 2026); CERC Deviation Settlement Mechanism regulations. Tolerance bands are under revision, check the latest CERC order.</p>
+      <p class="note">These three results come from artifacts/metrics_by_horizon.csv (all cities, daytime hours, 2025).</p>
+      <p class="muted">Sources: installed solar, 174.5 GW on 31 Oct 2026: MNRE data reported by <a href="https://solarquarter.com/2026/11/27/indias-solar-pv-capacity-reaches-174-547-gw-with-38-737-gw-added-in-first-ten-months-of-2026/" target="_blank" rel="noopener">SolarQuarter, 27 Nov 2026</a>. Share of renewable capacity and the 500 GW target: <a href="https://pib.gov.in/PressReleasePage.aspx?PRID=2296782" target="_blank" rel="noopener">PIB release from MNRE, 9 Aug 2026</a>. 15 minute blocks: <a href="https://www.cercind.gov.in/Regulations/180-Regulations.pdf" target="_blank" rel="noopener">CERC Indian Electricity Grid Code Regulations, 2023</a> (time block definition). Deviation band: CERC Deviation Settlement Mechanism Regulations, 2024 and CERC's order of 31 Mar 2026 on the deviation of wind and solar sellers from 1 Apr 2026, both listed on <a href="https://cercind.gov.in/current_reg.html" target="_blank" rel="noopener">CERC's regulations page</a>; court challenge: <a href="https://www.mercomindia.com/karnataka-high-court-stays-cercs-revised-deviation-settlement-mechanism" target="_blank" rel="noopener">Mercom India, 28 Apr 2026</a>. The band is changing in phases, so check the latest CERC order for its current value. Daily sunshine: data/csv/Delhi_2025.csv (ERA5), summed per day.</p>
     </div>
   </section>
 
@@ -294,8 +296,8 @@
   <section id="tab-about" class="panel">
     <div class="card prose">
       <h2>The physics in short</h2>
-      <p><b>Global horizontal irradiance (GHI)</b> is the solar power reaching a flat surface on the ground, in watts per square metre (W/m2). It is the sum of the direct beam from the sun and the diffuse light scattered by the sky and clouds. Summed over a day it gives energy in kWh/m2, which is what a panel converts into electricity (a typical module turns 18 to 22% of it into power).</p>
-      <p>How much arrives depends on two things. The first is <b>geometry</b>: the solar zenith angle z, set by latitude, day of year and time of day. Without clouds GHI follows it closely; this project uses the Haurwitz clear-sky model, GHI<sub>clear</sub> = 1098 &middot; cos z &middot; exp(&minus;0.057 / cos z). The second is the <b>atmosphere</b>: clouds, haze, dust and humidity, which are what make forecasting hard. Over India they follow the seasons: clear dry winters in the north (apart from fog), pre-monsoon dust, and heavy convective cloud during the monsoon from June to September.</p>
+      <p><b>Global horizontal irradiance (GHI)</b> is the solar power reaching a flat surface on the ground, in watts per square metre (W/m2). It is the sum of the direct beam from the sun and the diffuse light scattered by the sky and clouds. Summed over a day it gives energy in kWh/m2, which is what a solar panel converts into electricity.</p>
+      <p>How much arrives depends on two things. The first is <b>geometry</b>: the solar zenith angle z, set by latitude, day of year and time of day. Without clouds GHI follows it closely; this project uses the Haurwitz clear-sky model, GHI<sub>clear</sub> = 1098 &middot; cos z &middot; exp(&minus;0.057 / cos z) (in solarapp/model.py). The second is the <b>atmosphere</b>: clouds, haze, dust and humidity, which are what make forecasting hard. Over India they follow the seasons: clear dry winters in the north (apart from fog), pre-monsoon dust, and heavy convective cloud during the monsoon from June to September.</p>
       <div class="formula">
         <div><b>Clear-sky index</b><span>k<sub>c</sub> = GHI / GHI<sub>clear</sub></span><small>1 = clear sky, near 0 = thick cloud</small></div>
         <div><b>Forecast</b><span>GHI<sub>fc</sub> = k<sub>c,fc</sub> &middot; GHI<sub>clear</sub></span><small>the model only has to learn clouds</small></div>
@@ -335,10 +337,11 @@
       <h3>Limitations</h3>
       <ul>
         <li>Only one year of data, so climatology is built from 11 months.</li>
-        <li>ERA5 GHI is itself model output (about 28 km grid), not a pyranometer.</li>
-        <li>The 10 to 90% band covers about 70% of outcomes, so it is a little too narrow.</li>
+        <li>ERA5 GHI is itself model output (0.25 degree grid, about 28 km), not a pyranometer.</li>
+        <li>The 10 to 90% band covers about 70% of outcomes (66 to 73% depending on horizon), so it is a little too narrow.</li>
         <li>Live inputs come from a different source than training data, which can add bias.</li>
       </ul>
+      <p class="muted">Sources: clear-sky formula, the plus or minus 45 day climatology window and the leave-one-month-out test from solarapp/model.py; band coverage from artifacts/meta.json; ERA5 grid from the <a href="https://cds.climate.copernicus.eu/datasets/reanalysis-era5-single-levels" target="_blank" rel="noopener">Copernicus ERA5 dataset page</a>.</p>
       <p class="muted" id="meta-line"></p>
       <p><a href="/docs">API documentation</a></p>
     </div>
