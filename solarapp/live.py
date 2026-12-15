@@ -33,6 +33,10 @@ CACHE_SECONDS = 15 * 60                        # server-side cache
 LEADS = list(range(1, 49))                     # lead times (h)
 FEATS = M.NOW_FEATURES + M.TARGET_TIME_FEATURES
 NWP_MODELS = {"ecmwf_ifs025": "ifs", "gfs_global": "gfs", "icon_global": "icon"}   # Open-Meteo name -> key
+SCORE_BACK = (24, 18, 12, 6)                   # live score: re-issue forecasts this many hours back
+SCORE_WINDOW = 24                              # live score: hours of past data scored
+MASK_COLS = ["ghi", "kc", "cloud", "precip_mm", "temp_c", "dewdep", "rh",
+             "wind_u", "wind_v", "wind", "pres_hpa"]
 
 
 # =====================================================================
@@ -169,8 +173,9 @@ class LiveForecaster:
         return raw, nwp
 
     # ------------------------------------------------------------ forecast
-    def forecast(self, city: str, hourly: dict | None = None, ifs_hourly: dict | None = None) -> dict:
-        """48 h forecast, all models. Input: browser JSON or server fetch."""
+    def forecast(self, city: str, hourly: dict | None = None, ifs_hourly: dict | None = None,
+                 now: pd.Timestamp | None = None) -> dict:
+        """48 h forecast, all models, plus a score of recent forecasts. Input: browser JSON or server fetch."""
         # Step 1: weather data (cache or fetch)
         if hourly is None:
             hit = self._cache.get(city)
@@ -178,15 +183,25 @@ class LiveForecaster:
                 return hit[1]
             hourly, ifs_hourly = self.fetch(city)
 
-        # Step 2: issue time + hide future values
+        # Step 2: issue time, then forecasts made with only the data up to it
         raw, nwp = self.to_frame(hourly, ifs_hourly)
         ifs = nwp["ifs_sw"] if nwp is not None and "ifs_sw" in nwp else None
-        now = pd.Timestamp.now("UTC").tz_localize(None).floor("h")
+        now = (now or pd.Timestamp.now("UTC").tz_localize(None)).floor("h")
         issue = min(now, raw.index.max() - pd.Timedelta(hours=49))
+        d, F, cs, preds, hybrid_kind = self._run(raw, nwp, city, issue)
+        try:                                   # the score is extra: never block the forecast
+            accuracy = self.recent_accuracy(raw, city, issue)
+        except Exception:
+            accuracy = None
+        return self._result(city, issue, d, F, cs, preds, hybrid_kind, ifs, accuracy)
+
+    def _run(self, raw_full: pd.DataFrame, nwp: pd.DataFrame | None, city: str,
+             issue: pd.Timestamp, with_hybrid: bool = True):
+        """Every model's 48 h forecast issued at `issue`, using only data up to that hour."""
+        raw = raw_full.copy()
         raw.loc[raw.index > issue] = np.nan
         d = M.prepare_city(raw, city)
-        d.loc[d.index > issue, ["ghi", "kc", "cloud", "precip_mm", "temp_c", "dewdep", "rh",
-                                "wind_u", "wind_v", "wind", "pres_hpa"]] = np.nan
+        d.loc[d.index > issue, MASK_COLS] = np.nan
 
         # Step 3: features, one row per lead time
         # Now features: once. Target-time features: per lead
@@ -251,7 +266,7 @@ class LiveForecaster:
 
         # Step 5b: hybrid (our features + NWP), all 3 models if complete, else IFS only
         hybrid_kind = None
-        for kind, keys in (("all", list(NWP_MODELS.values())), ("ifs", ["ifs"])):
+        for kind, keys in ((("all", list(NWP_MODELS.values())), ("ifs", ["ifs"])) if with_hybrid else ()):
             cols = [f"{k}_{v}" for k in keys for v in ("sw", "cc")]
             if self.has_hybrid(kind) and all(c in F for c in cols) and F.loc[day, cols].notna().all().all():
                 hybrid_kind = kind
@@ -264,8 +279,56 @@ class LiveForecaster:
                 lo[idx] = np.clip(kc[idx] + r10, 0, 1.5)
                 hi[idx] = np.clip(kc[idx] + r90, 0, 1.5)
             preds["hybrid"] = (kc * cs, lo * cs, hi * cs)
+        return d, F, cs, preds, hybrid_kind
 
-        # Step 6: JSON response (forecast, last 48 h observed, now, daily energy)
+    def recent_accuracy(self, raw_full: pd.DataFrame, city: str, issue: pd.Timestamp) -> dict | None:
+        """Score forecasts re-issued 6 to 24 h ago against what Open-Meteo reports for those hours.
+
+        Each forecast sees only the data up to its own issue time. The hybrid and raw IFS are
+        left out: Open-Meteo's past hours of the weather models come from runs made after those
+        issue times, so scoring them would peek at the answer.
+        """
+        actual = M.prepare_city(raw_full.copy(), city)
+        start = issue - pd.Timedelta(hours=SCORE_WINDOW)
+        errs: dict[str, list[np.ndarray]] = {}
+        issued = []
+        for back in SCORE_BACK:
+            t0 = issue - pd.Timedelta(hours=back)
+            if t0 - pd.Timedelta(hours=26) < raw_full.index.min():   # needs 24 h of history
+                continue
+            d, F, cs, preds, _ = self._run(raw_full, None, city, t0, with_hybrid=False)
+            tgt = pd.DatetimeIndex(F["target_time"])
+            obs = actual["ghi"].reindex(tgt).to_numpy(dtype=float)
+            ok = (cs >= M.CS_MIN) & (tgt > start) & (tgt <= issue) & np.isfinite(obs)
+            if not ok.any():
+                continue
+            issued.append(t0)
+            base = {"climatology": F["kc_clim"].to_numpy(dtype=float) * cs,
+                    "persistence": F["ghi_same_hour_prev"].to_numpy(dtype=float),
+                    "smart_persistence": F["kc_last"].to_numpy(dtype=float) * cs}
+            for name, p in {**{n: v[0] for n, v in preds.items()}, **base}.items():
+                e = p[ok] - obs[ok]
+                errs.setdefault(name, []).append(e[np.isfinite(e)])
+        if not errs:
+            return None
+        allerr = {n: np.concatenate(v) for n, v in errs.items()}
+        n_scored = len(allerr[Z.SERVABLE[0]])
+        if n_scored == 0:
+            return None
+        r1 = lambda v: round(float(v), 1)
+        ist = lambda t: (t + pd.Timedelta(hours=5, minutes=30)).strftime("%Y-%m-%d %H:%M")
+        return dict(
+            window_hours=SCORE_WINDOW, n_forecasts=n_scored,
+            issued_ist=[ist(t) for t in issued], hours_back=[int((issue - t) / pd.Timedelta(hours=1)) for t in issued],
+            rmse={n: r1(np.sqrt(np.mean(e ** 2))) for n, e in allerr.items() if len(e)},
+            mae={n: r1(np.mean(np.abs(e))) for n, e in allerr.items() if len(e)},
+            bias={n: r1(np.mean(e)) for n, e in allerr.items() if len(e)},
+            baselines=["climatology", "persistence", "smart_persistence"],
+            source="Actual = Open-Meteo hourly shortwave radiation for the past hours (model analysis, not a ground sensor)",
+        )
+
+    def _result(self, city, issue, d, F, cs, preds, hybrid_kind, ifs, accuracy) -> dict:
+        """Step 6: JSON response (forecast, last 48 h observed, now, daily energy, recent score)."""
         rnd = lambda v: round(float(v), 1) if v is not None and np.isfinite(v) else None
         rows = []
         for i, f in F.iterrows():
@@ -298,6 +361,7 @@ class LiveForecaster:
             forecast=rows, observed=obs,
             next24_kwh={n: round(float(p[0][:24].sum()) / 1000, 2) for n, p in preds.items()},
             hybrid_kind=hybrid_kind,
+            recent_accuracy=accuracy,
             source="Open-Meteo (inputs); ECMWF IFS 0.25, NOAA GFS and DWD ICON via Open-Meteo (hybrid inputs)",
         )
         self._cache[city] = (time.time(), result)

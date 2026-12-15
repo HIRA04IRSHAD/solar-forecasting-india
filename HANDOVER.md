@@ -104,7 +104,7 @@ The free plan sleeps after 15 minutes without visitors; the first visit after th
 - One year of data, so climatology is built from 11 months and every test month has only 11 months of training.
 - ERA5 GHI is model output on a ~28 km grid, not a pyranometer measurement; winter fog and haze are under-represented.
 - The oracle weather model sees the true future weather: an upper bound, not a real forecast.
-- Live inputs come from Open-Meteo, a different source than the ERA5 training data, and live forecasts are not scored.
+- Live inputs come from Open-Meteo, a different source than the ERA5 training data. The Live tab scores the last 24 hours by re-running each model as if issued 6, 12, 18 and 24 h ago and comparing with Open-Meteo's past radiation, which is model analysis rather than a ground sensor; the hybrid is not scored there because past NWP values come from later runs.
 - Lead times between trained horizons (for example 3 h) use the model of the next horizon up.
 - The 10 to 90% band covers about 70% of outcomes for LightGBM (a little too narrow). For the other models the band comes from out-of-sample error quantiles.
 - Hyperparameters were fixed, not tuned.

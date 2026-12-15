@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/style.css?v=12">
+  <link rel="stylesheet" href="/static/style.css?v=13">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 48 48%22%3E%3Ccircle cx=%2224%22 cy=%2224%22 r=%2212%22 fill=%22%23f5c400%22/%3E%3C/svg%3E">
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
@@ -119,6 +119,15 @@
       </div>
       <div class="chart-box tall"><canvas id="c-live"></canvas></div>
       <p class="note" id="live-status"></p>
+    </div>
+    <div class="card" id="live-acc-card">
+      <div class="card-head">
+        <h2>How the live forecasts did in the last 24 hours</h2>
+        <p class="note">We re-ran every model as if it were 6, 12, 18 and 24 hours ago, using only the weather up to that moment, and compared its daytime forecasts with what actually happened since. Lower RMSE is better.</p>
+      </div>
+      <p class="acc-headline" id="live-acc-headline">...</p>
+      <div class="table-scroll"><table id="tbl-live-acc"></table></div>
+      <p class="note" id="live-acc-src">Source and limits: "actual" is Open-Meteo's own hourly solar radiation for the past hours, which comes from a weather model's analysis, not a ground sensor, so it is the best free stand-in for a measurement but not the same thing. The window is short (one day, daytime hours only), so one cloudy afternoon can move the numbers a lot; the 2025 test in Model evaluation is the fairer comparison. The hybrid and raw ECMWF IFS are not scored here, because Open-Meteo's past values for those weather models come from runs made after the forecast times. Recomputed every time the live forecast refreshes.</p>
     </div>
     <div class="card">
       <div class="card-head">
@@ -366,7 +375,7 @@
     <a href="/docs">API</a>
   </div>
 </footer>
-<script src="/static/app.js?v=11"></script>
+<script src="/static/app.js?v=12"></script>
 <script src="/static/fx.js?v=11"></script>
 </body>
 </html>

@@ -292,6 +292,8 @@ async function loadLive() {
     (hyb ? ` The hybrid adds the weather models' own GHI and cloud forecasts to our inputs; in the 2025 test it beat raw ECMWF IFS at every horizon (see the vs IFS tab).`
          : " Weather-model forecasts were unavailable, so the hybrid is not shown.");
 
+  liveAccuracy(d.recent_accuracy, mk, live);
+
   const rows = fc.filter((f) => f.clear_sky >= 50);
   const n = (v) => (v == null ? "n/a" : Math.round(v));
   const others = live.filter((m) => m !== mk);
@@ -305,6 +307,34 @@ async function loadLive() {
       (hyb ? `<td><b>${n(hyb(f).pred)}</b></td><td>${n(hyb(f).q10)} to ${n(hyb(f).q90)}</td>` : "") +
       others.map((m) => `<td>${n(f.models[m].pred)}</td>`).join("") +
       `<td>${n(f.ifs)}</td><td>${n(f.climatology)}</td><td>${n(f.clear_sky)}</td></tr>`).join("") +
+    "</tbody>";
+}
+
+// Live score: forecasts re-issued 6 to 24 h ago vs Open-Meteo's past radiation (see live.py)
+function liveAccuracy(a, mk, live) {
+  const head = $("live-acc-headline"), tbl = $("tbl-live-acc");
+  if (!a || !a.rmse || a.rmse[mk] == null) {
+    head.textContent = "Not enough past weather data came back to score the recent forecasts this time.";
+    tbl.innerHTML = "";
+    return;
+  }
+  const BASE = { climatology: "Climatology", persistence: "Persistence, same hour yesterday", smart_persistence: "Smart persistence" };
+  const best = a.baselines.filter((b) => a.rmse[b] != null).sort((x, y) => a.rmse[x] - a.rmse[y])[0];
+  const cut = 1 - a.rmse[mk] / a.rmse[best];
+  const pct = Math.round(Math.abs(cut) * 100);
+  head.textContent =
+    `${label(mk)}: RMSE ${Math.round(a.rmse[mk])} W/m2 over ${a.n_forecasts} daytime forecasts, ` +
+    (pct === 0 ? `level with the best baseline (${BASE[best]}, ${Math.round(a.rmse[best])} W/m2).`
+      : `${pct}% ${cut > 0 ? "lower" : "higher"} than the best baseline (${BASE[best]}, ${Math.round(a.rmse[best])} W/m2).`);
+  const r = (v) => (v == null ? "n/a" : Math.round(v));
+  const row = (name, key, bold) =>
+    `<tr${bold ? ' class="sel"' : ""}><td>${bold ? `<b>${name}</b>` : name}</td><td>${r(a.rmse[key])}</td>` +
+    `<td>${r(a.mae[key])}</td><td>${a.bias[key] == null ? "n/a" : (a.bias[key] > 0 ? "+" : "") + Math.round(a.bias[key])}</td></tr>`;
+  const models = [mk, ...live.filter((m) => m !== mk && a.rmse[m] != null)];
+  tbl.innerHTML =
+    "<thead><tr><th>Forecast</th><th>RMSE (W/m2)</th><th>MAE (W/m2)</th><th>Bias (W/m2, + = too high)</th></tr></thead><tbody>" +
+    models.map((m) => row(label(m), m, m === mk)).join("") +
+    a.baselines.filter((b) => a.rmse[b] != null).map((b) => row(`${BASE[b]} (baseline)`, b, false)).join("") +
     "</tbody>";
 }
 

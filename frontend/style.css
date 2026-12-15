@@ -314,3 +314,5 @@ tr.sel td { font-weight: 650; background: #fff6cc; }
 .chart-table td:first-child, .chart-table th:first-child { white-space: nowrap; }
 
 .hero-src { margin: 14px 0 0; font-size: 12.5px; max-width: 620px; }
+.acc-headline { margin: 4px 0 12px; font-size: 15px; font-weight: 600; }
+#tbl-live-acc tr.sel td { background: rgba(127, 127, 127, 0.08); }
