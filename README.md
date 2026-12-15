@@ -8,7 +8,7 @@ The dashboard has four tabs:
 
 | Tab | What it shows |
 |---|---|
-| Live forecast | The next 48 hours from now. Live weather from Open-Meteo goes into the selected model, shown with a 10 to 90% band next to the ECMWF IFS forecast and climatology, plus every model side by side |
+| Live forecast | The next 48 hours from now. Live weather from Open-Meteo goes into the selected model, shown with a 10 to 90% band next to the ECMWF IFS forecast and climatology, plus every model side by side, and a score of how the models did over the last 24 hours |
 | Model evaluation | All models compared, selected model vs baselines by horizon, skill by horizon and by city, error by month and by hour of day, permutation importance, predicted vs actual, full metrics tables. Download buttons: report (HTML, or PDF through the print dialog), metrics CSV, all-models CSV, predictions CSV |
 | Explore 2025 | Any week of 2025: hourly forecasts against actual GHI, and daily solar energy through the year |
 | About | Method, baselines, data and limitations |
@@ -55,7 +55,7 @@ Model names: `lightgbm`, `xgboost`, `hist_gb`, `random_forest`, `ridge`, `mlp`, 
 
 | Endpoint | Returns |
 |---|---|
-| `GET /api/live?city=Delhi` (or `POST` with Open-Meteo data) | 48 hour forecast from now for every live model, with bands, baselines and IFS |
+| `GET /api/live?city=Delhi` (or `POST` with Open-Meteo data) | 48 hour forecast from now for every live model, with bands, baselines and IFS, plus `recent_accuracy` (RMSE, MAE and bias of forecasts re-issued 6 to 24 h ago) |
 | `GET /api/metrics?city=Delhi` | RMSE, MAE, nRMSE, R2, skill scores for every model and horizon (leave out `city` for all cities) |
 | `GET /api/skill_by_city?horizon=24&model=xgboost` | Metrics per city |
 | `GET /api/importance?horizon=24&model=random_forest` | Permutation importance |
